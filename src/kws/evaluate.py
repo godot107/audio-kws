@@ -1,0 +1,163 @@
+"""Score a system on the test split and write results/<split>-<system>.json.
+
+Beyond accuracy:
+- 90% CI from a *speaker-level* bootstrap (clips from one voice are correlated);
+- per-word recall and the most-confused word pairs;
+- frame-shuffle ablation: shuffle the 101 frames of each test clip. A model that really uses time
+  order should collapse; a bag-of-frames model shouldn't care;
+- noise sweep: accuracy at fixed SNRs with each of the six background recordings (none used in
+  training);
+- size and CPU latency at batch size 1 (what an always-listening device pays).
+"""
+from __future__ import annotations
+
+import json
+import time
+
+import numpy as np
+import pandas as pd
+import torch
+from sklearn.metrics import confusion_matrix, f1_score
+
+from . import config, data, features
+
+SNRS = [20, 10, 5, 0]
+NOISE_CLIPS = 2000           # fixed random subset of test clips for the noise sweep
+
+
+def test_index(split="official"):
+    df = pd.read_csv(config.FEATURES / "index.csv")
+    if split == "leaky":
+        df = data.leaky_split(df)
+    return df[df["split"] == "test"].reset_index(drop=True)
+
+
+def speaker_bootstrap(correct: np.ndarray, speakers: np.ndarray, n_boot=1000, seed=config.SEED):
+    rng = np.random.default_rng(seed)
+    codes, inv = np.unique(speakers, return_inverse=True)
+    hits, counts = np.bincount(inv, weights=correct), np.bincount(inv)
+    draws = rng.integers(0, len(codes), (n_boot, len(codes)))
+    acc = hits[draws].sum(1) / counts[draws].sum(1)
+    return [float(np.quantile(acc, 0.05)), float(np.quantile(acc, 0.95))]
+
+
+def summarize(y, pred, speakers):
+    correct = (pred == y).astype(float)
+    cm = confusion_matrix(y, pred, labels=range(len(config.WORDS)))
+    off = cm.copy()
+    np.fill_diagonal(off, 0)
+    top = np.dstack(np.unravel_index(np.argsort(off.ravel())[::-1][:10], off.shape))[0]
+    return {
+        "accuracy": float(correct.mean()), "accuracy_ci90": speaker_bootstrap(correct, speakers),
+        "macro_f1": float(f1_score(y, pred, average="macro")),
+        "per_word_recall": {w: float(cm[i, i] / cm[i].sum()) for i, w in enumerate(config.WORDS)},
+        "top_confusions": [{"true": config.WORDS[i], "pred": config.WORDS[j], "n": int(off[i, j])} for i, j in top],
+        "confusion": cm.tolist(), "n": int(len(y)),
+    }
+
+
+def write(name, payload):
+    config.RESULTS.mkdir(parents=True, exist_ok=True)
+    p = config.RESULTS / f"{name}.json"
+    p.write_text(json.dumps(payload, indent=1))
+    s = payload
+    print(f"{s['system']:22s} acc {s['accuracy']:.4f} [{s['accuracy_ci90'][0]:.4f}, {s['accuracy_ci90'][1]:.4f}]  "
+          f"macro F1 {s['macro_f1']:.4f}  -> {p.name}")
+    return payload
+
+
+def shuffle_frames(x: np.ndarray, seed=config.SEED) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    perm = np.stack([rng.permutation(x.shape[2]) for _ in range(len(x))])
+    return np.take_along_axis(np.asarray(x), perm[:, None, :], axis=2)
+
+
+def noisy_features(paths, noise, snr, seed=config.SEED):
+    rng = np.random.default_rng(seed)
+    waves = [features.add_noise(data.load_wav(p), noise, snr, rng) for p in paths]
+    return features.logmel(np.stack(waves))
+
+
+def cpu_latency_ms(fn, example, n=200):
+    """Median wall time of one forward pass on one clip, single CPU thread (device-like)."""
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        for _ in range(10):
+            fn(example)
+        ts = []
+        for _ in range(n):
+            t0 = time.perf_counter()
+            fn(example)
+            ts.append(time.perf_counter() - t0)
+    finally:
+        torch.set_num_threads(threads)
+    return float(np.median(ts) * 1000)
+
+
+def neural(run: str, ablations=True):
+    from . import train as tr
+    model, meta = tr.load(run)
+    dev = tr.device()
+    model.to(dev)
+    split = meta["split"]
+    df = test_index(split)
+    x, y = features.load_cache(f"{split}-test")
+    pred = tr.predict(model, x, dev).argmax(1).numpy()
+    out = {"system": run, "arch": meta["arch"], "split": split, **summarize(y, pred, df["speaker"].to_numpy()),
+           "params": meta["params"], "size_mb": (config.MODELS / run / "model.safetensors").stat().st_size / 1e6}
+    if ablations:
+        sp = tr.predict(model, shuffle_frames(x), dev).argmax(1).numpy()
+        out["shuffled_frames_accuracy"] = float((sp == y).mean())
+        rng = np.random.default_rng(config.SEED)
+        sub = np.sort(rng.choice(len(df), NOISE_CLIPS, replace=False))
+        paths = df["path"].to_numpy()[sub]
+        sweep = {}
+        for name, noise in data.noises().items():
+            sweep[name] = {}
+            for snr in SNRS:
+                xn = noisy_features(paths, noise, snr)
+                sweep[name][snr] = float((tr.predict(model, xn, dev).argmax(1).numpy() == y[sub]).mean())
+        out["noise_sweep"] = sweep
+        out["clean_subset_accuracy"] = float((pred[sub] == y[sub]).mean())
+    cpu = model.cpu().eval()
+    ex = torch.from_numpy(np.asarray(x[:1], dtype=np.float32))
+    with torch.no_grad():
+        out["cpu_latency_ms"] = cpu_latency_ms(cpu, ex)
+    return write(f"{split}-{run}", out)
+
+
+def baseline(split="official"):
+    """Logistic regression on MFCC mean/std: no time order at all."""
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+    xtr, ytr = features.load_cache(f"{split}-train")
+    x, y = features.load_cache(f"{split}-test")
+    stats = lambda a: np.concatenate([features.mfcc_stats(np.asarray(a[i:i + 4096], dtype=np.float32))
+                                      for i in range(0, len(a), 4096)])
+    clf = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000, C=1.0))
+    t0 = time.time()
+    clf.fit(stats(xtr), ytr)
+    pred = clf.predict(stats(x))
+    df = test_index(split)
+    out = {"system": "logreg-mfcc", "arch": "logreg", "split": split, **summarize(y, pred, df["speaker"].to_numpy()),
+           "params": int(clf[-1].coef_.size + clf[-1].intercept_.size), "train_seconds": time.time() - t0}
+    out["shuffled_frames_accuracy"] = out["accuracy"]          # invariant by construction
+    return write(f"{split}-logreg-mfcc", out)
+
+
+def report(split="official"):
+    rows = []
+    for p in sorted(config.RESULTS.glob(f"{split}-*.json")):
+        r = json.loads(p.read_text())
+        ci = r["accuracy_ci90"]
+        noise0 = np.mean([v["0"] if "0" in v else v[0] for v in r["noise_sweep"].values()]) if r.get("noise_sweep") else float("nan")
+        rows.append(f"| {r['system']} | {r['accuracy']:.3f} | {ci[0]:.3f}–{ci[1]:.3f} | {r['macro_f1']:.3f} "
+                    f"| {r.get('shuffled_frames_accuracy', float('nan')):.3f} | {noise0:.3f} "
+                    f"| {r['params'] / 1e3:,.0f}k | {r.get('cpu_latency_ms', float('nan')):.2f} |")
+    head = ("| System | Accuracy | 90% CI (speaker bootstrap) | Macro F1 | Frames shuffled | Noise @ 0 dB (mean of 6) | Params | CPU ms/clip |\n"
+            "|---|---|---|---|---|---|---|---|")
+    table = head + "\n" + "\n".join(rows)
+    print(table)
+    return table

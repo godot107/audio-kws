@@ -1,0 +1,94 @@
+"""Download, extract, index and split Speech Commands v0.02.
+
+The official validation/testing lists assign each *speaker* to one split (a hash of the speaker
+id), so no voice is in both train and test. `leaky_split` deliberately ignores that and splits
+clips at random with the same sizes: the contrast shows how much a speaker leak inflates scores.
+"""
+from __future__ import annotations
+
+import tarfile
+import urllib.request
+
+import numpy as np
+import pandas as pd
+import soundfile as sf
+
+from . import config
+
+
+def fetch():
+    archive = config.DATA / "raw" / "speech_commands_v0.02.tar.gz"
+    if not archive.exists() or archive.stat().st_size != config.ARCHIVE_BYTES:
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        for url in config.URLS:
+            try:
+                print("downloading", url)
+                req = urllib.request.Request(url, headers={"User-Agent": "audio-kws/0.1"})
+                part = archive.with_suffix(".part")
+                with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as f:
+                    while chunk := r.read(1 << 20):
+                        f.write(chunk)
+                part.rename(archive)
+                break
+            except OSError as e:
+                print("  failed:", e)
+        if not archive.exists() or archive.stat().st_size != config.ARCHIVE_BYTES:
+            raise SystemExit(f"download failed or truncated; fetch it manually from {config.URLS[0]} into {archive}")
+    if not (config.RAW / "testing_list.txt").exists():
+        config.RAW.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(archive) as t:
+            t.extractall(config.RAW, filter="data")      # refuses absolute paths / traversal
+    return config.RAW
+
+
+def speaker(path: str) -> str:
+    return path.split("/")[-1].split("_nohash_")[0]
+
+
+def index() -> pd.DataFrame:
+    """One row per clip: path (relative), word, label, speaker, official split."""
+    rel = lambda name: {l.strip() for l in (config.RAW / name).read_text().splitlines() if l.strip()}
+    test, val = rel("testing_list.txt"), rel("validation_list.txt")
+    rows = []
+    for w in config.WORDS:
+        for p in sorted((config.RAW / w).glob("*.wav")):
+            r = f"{w}/{p.name}"
+            rows.append((r, w, config.LABEL[w], speaker(r), "test" if r in test else "val" if r in val else "train"))
+    return pd.DataFrame(rows, columns=["path", "word", "label", "speaker", "split"])
+
+
+def leaky_split(df: pd.DataFrame, seed=config.SEED) -> pd.DataFrame:
+    """Random clip-level split with the official sizes: the same speakers land in train and test."""
+    rng = np.random.default_rng(seed)
+    out = df.copy()
+    sizes = df["split"].value_counts()
+    order = rng.permutation(len(df))
+    split = np.empty(len(df), dtype=object)
+    split[order[: sizes["test"]]] = "test"
+    split[order[sizes["test"]: sizes["test"] + sizes["val"]]] = "val"
+    split[order[sizes["test"] + sizes["val"]:]] = "train"
+    out["split"] = split
+    return out
+
+
+def load_wav(rel_path: str) -> np.ndarray:
+    """Float32 mono at 16 kHz, zero-padded (centred) or trimmed to exactly 1 s."""
+    x, sr = sf.read(config.RAW / rel_path, dtype="float32")
+    assert sr == config.SR, (rel_path, sr)
+    return fit_length(x)
+
+
+def fit_length(x: np.ndarray, n=config.CLIP) -> np.ndarray:
+    if len(x) >= n:
+        return x[:n]
+    pad = n - len(x)
+    return np.pad(x, (pad // 2, pad - pad // 2))
+
+
+def noises() -> dict[str, np.ndarray]:
+    """The six long background-noise recordings, for the test-time robustness sweep only."""
+    out = {}
+    for p in sorted((config.RAW / "_background_noise_").glob("*.wav")):
+        x, sr = sf.read(p, dtype="float32")
+        out[p.stem] = x if x.ndim == 1 else x.mean(1)
+    return out
