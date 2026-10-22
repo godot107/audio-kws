@@ -10,3 +10,4 @@ scikit-learn>=1.5
 matplotlib>=3.8
 pytest>=8
 jupyter
+mlflow>=3.0              # optional: training curves; training continues untracked without it

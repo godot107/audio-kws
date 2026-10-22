@@ -23,12 +23,14 @@ pytest -q                        # 12 tests, ~3 s
 python -m kws fetch              # 2.4 GB download + safe extract (tarfile filter="data")
 python -m kws prepare            # index.csv + float16 log-mel caches for official and leaky splits (~1.5 min)
 python -m kws baseline           # logistic regression, ~10 s
-python -m kws train gru          # early stopping on val loss; --limit N --epochs E for smoke tests
+python -m kws train gru          # full schedule, best val epoch kept; --limit N --epochs E for smoke tests
 python -m kws eval gru-official  # accuracy + speaker-bootstrap CI, frame shuffle, noise sweep, CPU latency
 python -m kws train gru --split leaky && python -m kws eval gru-leaky
 python -m kws ast [--limit N]    # published AST checkpoint
 python -m kws report             # markdown table
 python notebooks/build.py        # executes notebooks/01_eda.ipynb, writes reports/eda_*.png
+python notebooks/build_results.py  # executes notebooks/02_results.ipynb from results/*.json
+bash scripts/train_all_gpu.sh    # all of phase 1 on the GPU, ~1.5 h
 ```
 
 ## Key decisions
@@ -41,10 +43,14 @@ python notebooks/build.py        # executes notebooks/01_eda.ipynb, writes repor
   so the noise sweep tests generalisation (all six `_background_noise_` files are test-only).
 - **No pickle:** weights are safetensors + `config.json`; loading rebuilds the architecture and loads strictly.
   Feature caches are `.npy` loaded with `allow_pickle=False`.
+- **Patience 0 by default:** with a one-cycle schedule, early stopping cut runs before the low-learning-rate
+  end (same trap as pet-cnn). Every run trains the full schedule and keeps the best validation epoch.
+- **MLflow** (`tracking.py`): experiment `audio-kws` in `mlflow.db` (gitignored); per-epoch loss/accuracy/lr.
+  Optional: training warns and continues if MLflow is missing or fails.
 - **`--limit` is a seeded random subset.** The caches are sorted by word, so a prefix would hold 3 words.
 
 ## Environment notes
 
-- GPU: GTX 1660. On 2026-10-13 `nvidia-smi` reported "Driver/library version mismatch"; **reboot before full
-  training.** `train.device()` falls back to CPU: GRU ≈ 4 min/epoch on CPU (12 threads), CNN ≈ 10 min/epoch.
+- GPU: GTX 1660 (6 GB, shared with other apps). Phase 1 ran on it on 2026-10-22: GRU/LSTM ~16-21 s/epoch,
+  CNN ~58 s/epoch. Use `--device cuda` so a missing GPU stops the run instead of falling back to CPU. fp32.
 - torchaudio is used for transforms only (2.11 next to torch 2.14 works for that); audio I/O is soundfile.

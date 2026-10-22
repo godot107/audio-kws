@@ -17,6 +17,8 @@ def main():
     t.add_argument("--epochs", type=int)
     t.add_argument("--limit", type=int, help="first N training clips (smoke test)")
     t.add_argument("--run")
+    t.add_argument("--patience", type=int, help="stop after N epochs without val improvement (default 0 = off)")
+    t.add_argument("--device", default="auto", choices=["auto", "cuda"], help="cuda: stop if no GPU")
     e = sub.add_parser("eval", help="score a trained run on its test split")
     e.add_argument("run")
     e.add_argument("--no-ablations", action="store_true")
@@ -45,8 +47,8 @@ def main():
         baseline(args.split)
     elif args.cmd == "train":
         from .train import train
-        kw = {"epochs": args.epochs} if args.epochs else {}
-        train(args.arch, args.split, args.run, args.limit, **kw)
+        kw = {k: v for k, v in (("epochs", args.epochs), ("patience", args.patience)) if v is not None}
+        train(args.arch, args.split, args.run, args.limit, require_cuda=args.device == "cuda", **kw)
     elif args.cmd == "eval":
         from .evaluate import neural
         neural(args.run, ablations=not args.no_ablations)

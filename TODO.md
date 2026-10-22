@@ -7,14 +7,15 @@
 - [x] Pipeline smoke on CPU: GRU on 8k clips x 4 epochs = 0.620 test; frame shuffle drops it to 0.130
 - [x] AST reference smoke (300 clips, CPU): 0.963
 
-## Phase 1: train (needs the reboot for the GPU)
-- [ ] `train gru`, `train lstm`, `train cnn` on the official split; `eval` each
-- [ ] `train gru --split leaky` and `train cnn --split leaky`; quantify the leak gap
-- [ ] `ast` on the full test set (11,005 clips; GPU)
-- [ ] `report` table; per-word recall and top confusions; plot attention weights over a few clips
+## Phase 1: train (done 2026-10-22 on the GPU, `scripts/train_all_gpu.sh`)
+- [x] GRU / LSTM / CNN on the official split: 0.967 / 0.968 / 0.971 (CIs overlap)
+- [x] Leaky split: GRU 0.965, CNN 0.964. No leak gap on this dataset
+- [x] AST on the full test set: 0.980
+- [x] Report table, per-word recall, top confusions (`notebooks/02_results.ipynb`)
+- [ ] Plot attention weights over a few clips
 
 ## Phase 2: findings worth a second experiment
-- [ ] Noise robustness is poor in the smoke run (even at 20 dB). Re-check on the full models; then train with
+- [ ] Noise: at 0 dB the CNN keeps 0.76, GRU 0.57, LSTM 0.50 (no noise in training). Next: train with
       noise augmentation using 3 of the 6 noise files and test on the other 3 (keeps the sweep honest)
 - [ ] Streaming: run the GRU frame by frame (unidirectional) on a 10 s recording; false alarms per hour
 - [ ] Fine-tune AST from the AudioSet checkpoint ourselves (#64) if the GPU budget allows
@@ -22,4 +23,5 @@
 ## Write-up
 - [ ] Verify PRIOR_ART.md numbers against the papers
 - [ ] README results + "is an RNN enough?" section, blog draft, textbook-kb review (deep learning / speech books)
-- [ ] Push to GitHub as **private**; public after proofreading
+- [x] Push to GitHub as **private**; public after proofreading
+- [ ] Seeds: 3 runs per model would turn the tie into a measured tie

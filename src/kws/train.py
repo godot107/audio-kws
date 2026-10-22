@@ -17,13 +17,17 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import nn
 
-from . import config, features, models
+from . import config, features, models, tracking
 
-DEFAULTS = {"epochs": 30, "batch_size": 256, "lr": 3e-3, "weight_decay": 1e-2, "patience": 5,
+# patience 0 = run the whole one-cycle schedule and keep the best epoch. Stopping early cuts the schedule off
+# before its low-learning-rate end (pet-cnn: patience 5 under a 60-epoch cosine schedule stopped at epoch 14).
+DEFAULTS = {"epochs": 30, "batch_size": 256, "lr": 3e-3, "weight_decay": 1e-2, "patience": 0,
             "time_mask": 20, "freq_mask": 8, "shift_frames": 10}
 
 
-def device():
+def device(require_cuda: bool = False):
+    if require_cuda and not torch.cuda.is_available():
+        raise SystemExit("--device cuda but no GPU is visible")
     if torch.cuda.is_available():
         try:
             torch.zeros(1, device="cuda")
@@ -73,12 +77,13 @@ def predict(model, x, dev, batch=1024):
     return torch.cat(out)
 
 
-def train(arch: str, split: str = "official", run: str | None = None, limit: int | None = None, **overrides):
+def train(arch: str, split: str = "official", run: str | None = None, limit: int | None = None,
+          require_cuda: bool = False, **overrides):
     """Train `arch` on the `split` caches (official = speaker-disjoint, leaky = random clips)."""
     hp = {**DEFAULTS, **overrides}
     run = run or f"{arch}-{split}"
     seed_all()
-    dev = device()
+    dev = device(require_cuda)
     xtr, ytr = features.load_cache(f"{split}-train")
     xva, yva = features.load_cache(f"{split}-val")
     if limit:                                   # smoke tests: a seeded random subset (caches are sorted by word)
@@ -95,8 +100,22 @@ def train(arch: str, split: str = "official", run: str | None = None, limit: int
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=hp["lr"], total_steps=steps, pct_start=0.1)
     loss_fn = nn.CrossEntropyLoss(label_smoothing=0.05)
     gen = torch.Generator().manual_seed(config.SEED)
-    best, best_state, bad, history = np.inf, None, 0, []
     t_start = time.time()
+    with tracking.run(run, {"arch": arch, "split": split, "device": dev.type, "limit": limit}) as tr:
+        tr.params({**hp, "params": models.n_params(model), "n_train": len(xtr), "n_val": len(xva)})
+        best, best_state, history = _epochs(model, xtr, ytr, xva, yva, hp, dev, run, opt, sched, loss_fn, gen,
+                                            t_start, tr)
+        tr.metrics({"best_val_loss": best, "train_seconds": time.time() - t_start})
+    model.load_state_dict(best_state)
+    meta = {"run": run, "arch": arch, "split": split, "hp": hp, "params": models.n_params(model),
+            "device": dev.type, "train_seconds": time.time() - t_start, "history": history,
+            "n_train": int(len(xtr)), "n_val": int(len(xva))}
+    save(model.cpu(), meta)
+    return model, meta
+
+
+def _epochs(model, xtr, ytr, xva, yva, hp, dev, run, opt, sched, loss_fn, gen, t_start, tr):
+    best, best_state, bad, history = np.inf, None, 0, []
     for epoch in range(hp["epochs"]):
         model.train()
         order = torch.randperm(len(xtr), generator=gen).numpy()
@@ -116,21 +135,18 @@ def train(arch: str, split: str = "official", run: str | None = None, limit: int
         vloss = float(nn.functional.cross_entropy(logits, torch.from_numpy(yva)))
         vacc = float((logits.argmax(1).numpy() == yva).mean())
         history.append({"epoch": epoch + 1, "train_loss": tot / n, "val_loss": vloss, "val_acc": vacc})
+        tr.metrics({"train_loss": tot / n, "val_loss": vloss, "val_acc": vacc, "lr": sched.get_last_lr()[0]},
+                   step=epoch + 1)
         print(f"[{run}] epoch {epoch + 1:2d}  train {tot / n:.3f}  val {vloss:.3f}  acc {vacc:.3f}  ({time.time() - t_start:.0f}s)")
         if vloss < best - 1e-4:
             best, bad = vloss, 0
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         else:
             bad += 1
-            if bad >= hp["patience"]:
+            if hp["patience"] and bad >= hp["patience"]:
                 print(f"[{run}] early stop; best val loss {best:.3f}")
                 break
-    model.load_state_dict(best_state)
-    meta = {"run": run, "arch": arch, "split": split, "hp": hp, "params": models.n_params(model),
-            "device": dev.type, "train_seconds": time.time() - t_start, "history": history,
-            "n_train": int(len(xtr)), "n_val": int(len(xva))}
-    save(model.cpu(), meta)
-    return model, meta
+    return best, best_state, history
 
 
 def save(model, meta):

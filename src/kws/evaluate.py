@@ -153,7 +153,8 @@ def report(split="official"):
         r = json.loads(p.read_text())
         ci = r["accuracy_ci90"]
         noise0 = np.mean([v["0"] if "0" in v else v[0] for v in r["noise_sweep"].values()]) if r.get("noise_sweep") else float("nan")
-        rows.append(f"| {r['system']} | {r['accuracy']:.3f} | {ci[0]:.3f}–{ci[1]:.3f} | {r['macro_f1']:.3f} "
+        name = p.stem.removeprefix(f"{split}-")          # file name, so the 300-clip AST smoke gets its own label
+        rows.append(f"| {name} | {r['accuracy']:.3f} | {ci[0]:.3f}–{ci[1]:.3f} | {r['macro_f1']:.3f} "
                     f"| {r.get('shuffled_frames_accuracy', float('nan')):.3f} | {noise0:.3f} "
                     f"| {r['params'] / 1e3:,.0f}k | {r.get('cpu_latency_ms', float('nan')):.2f} |")
     head = ("| System | Accuracy | 90% CI (speaker bootstrap) | Macro F1 | Frames shuffled | Noise @ 0 dB (mean of 6) | Params | CPU ms/clip |\n"

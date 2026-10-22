@@ -9,22 +9,43 @@ three questions that the usual leaderboards skip:
 3. **What do the last few points cost?** Parameters and single-thread CPU latency for a GRU, a small CNN and an
    87M-parameter Audio Spectrogram Transformer, and how each holds up in real background noise.
 
-## Status
+## What we found
 
-Scaffolded and smoke-tested on CPU; full training waits on the GPU (see `TODO.md`).
+Trained on a GTX 1660 (about 1.5 hours for all five models). Test set: the official list, 11,005 clips from 250
+speakers the models never heard. Walkthrough with charts: [`notebooks/02_results.ipynb`](notebooks/02_results.ipynb).
 
-| System | Test accuracy | Note |
-|---|---|---|
-| Chance | 0.029 | 35 words |
-| Logistic regression on MFCC mean/std (no time order) | **0.393** | full test set, 11,005 clips |
-| GRU, smoke run (8k clips, 4 epochs) | 0.620 | frames shuffled: 0.130 |
-| AST checkpoint (published, not retrained) | 0.963 | 300-clip smoke |
+| System | Test accuracy (90% range) | Parameters | CPU time per clip | Frames shuffled | Noise as loud as speech |
+|---|---|---|---|---|---|
+| Chance | 0.029 | | | | |
+| Logistic regression, no time order | 0.393 | 1k | | 0.393 | |
+| GRU (recurrent) | 0.967 (0.960–0.974) | 436k | 9.1 ms | 0.195 | 0.571 |
+| LSTM (recurrent) | 0.968 (0.960–0.974) | 579k | 2.9 ms | 0.203 | 0.495 |
+| Small CNN | **0.971** (0.964–0.977) | 291k | 4.3 ms | 0.259 | **0.756** |
+| AST transformer (published, scored only) | **0.980** (0.974–0.985) | 85,395k | 342 ms | | |
+
+1. **Is an RNN enough? Yes, on clean audio.** The GRU and LSTM reach about 97%, tied with the small CNN (the
+   ranges overlap). The 85-million-parameter transformer adds about one point, for 150–300 times the parameters
+   and 40–120 times the CPU time.
+2. **They really use time order.** Shuffling the frames of each clip drops every trained model from about 97% to
+   20–26%, below the 39% of a model that never sees order at all.
+3. **No speaker leak here.** On a random split, where the same voices are in training and test, the GRU scores
+   0.965 and the CNN 0.964: no higher than on unseen voices. With 2,618 speakers saying single short words, the
+   models learn the words, not the voices. (The two test sets differ, so this is not a paired comparison.)
+4. **Noise is where they differ.** Mixed with background sounds they never trained on, at equal loudness, the
+   CNN keeps 76% on average; the GRU keeps 57% and the LSTM 50%. White noise is the worst case for the RNNs (42% and 32%).
+5. **The hard words are the same for everyone,** transformer included: *tree*/*three*, *forward*/*four*,
+   *learn*/*left*.
+
+Limits: one training run per model; the ranges cover test-set sampling, not training randomness. Validation
+accuracy was still rising slightly at the last epoch. CPU latency is one thread, median of 200 passes; the GRU
+was 3 times slower than the larger LSTM in three repeats, which points at PyTorch's CPU kernels rather than the
+architecture.
 
 ## Method
 
 - **Data:** Speech Commands v0.02, 105,835 clips, 2,618 speakers, CC BY 4.0. Downloaded at runtime; never committed.
 - **Split:** the official lists put each speaker in exactly one of train/val/test (verified: 0 of 250 test
-  speakers in train). Early stopping on validation loss; test touched once.
+  speakers in train). Full 30-epoch schedule, weights from the best validation epoch; test touched once.
 - **Input:** 40-band log-mel, 10 ms hop, 101 frames; identical for every model we train.
 - **Models:** bidirectional GRU/LSTM with attention pooling; a 3-block CNN; logistic regression baseline.
 - **Evaluation:** accuracy with a speaker-level bootstrap 90% CI, macro F1, per-word recall, confusions,
