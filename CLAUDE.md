@@ -19,7 +19,7 @@ Downloaded at runtime (2.4 GB) into `data/` (gitignored); never committed.
 
 ```bash
 source .venv/bin/activate        # own venv: torch/torchaudio cu130 + requirements.txt, pip install -e .
-pytest -q                        # 17 tests, ~3 s
+pytest -q                        # 19 tests, ~3 s
 python -m kws fetch              # 2.4 GB download + safe extract (tarfile filter="data")
 python -m kws prepare            # index.csv + float16 log-mel caches for official and leaky splits (~1.5 min)
 python -m kws baseline           # logistic regression, ~10 s
@@ -36,6 +36,7 @@ python -m kws train gru --noise --seed 43   # noise-augmented, run name gru-offi
 bash scripts/phase2_gpu.sh       # phase 2: noise training x 3 seeds + clean seeds 43/44, ~4.5 h, resumable
 python -m kws stream <run>...    # streaming FA/h test -> results/stream-<run>.json (~1 min/model on GPU; --limit-s N smoke)
 python -m kws stream-report      # results/stream_summary.md (mean of seeds 42/43/44)
+bash scripts/phase3_gpu.sh       # phase 3: --stream training x 3 seeds + eval + stream test, ~3.1 h, resumable
 ```
 
 ## Key decisions
@@ -60,6 +61,10 @@ python -m kws stream-report      # results/stream_summary.md (mean of seeds 42/4
   then sliced (edge frames see real audio). Smoothed over 3 windows, 1 s refractory. Hit = right command while said
   or up to 1 s after; everything else is a false alarm (other_word / pause / wrong_command). Thresholds 0.2-0.9999.
   The CNN batch of 1024 windows needs ~1.2 GB GPU memory; it hit a recoverable OOM warning with other apps loaded.
+- **Stream-aware training (`--stream`, implies `--noise`):** 36 classes (`config.NONE` = 35). Each clip is cut into a
+  1 s window from [1 s silence | clip | 1 s silence]: 70% whole word anywhere, 15% at most 20% of the word (head or
+  tail) -> none, 15% noise only -> none. Word extent = 10 ms frames within 30 dB of the clip peak. Noise SNR is set
+  from the clip's own speech power. `train.load` reads `n_classes` from config.json. Result: no gain (see TODO).
 - **`--limit` is a seeded random subset.** The caches are sorted by word, so a prefix would hold 3 words.
 
 ## Environment notes

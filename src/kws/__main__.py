@@ -22,6 +22,8 @@ def main():
     t.add_argument("--device", default="auto", choices=["auto", "cuda"], help="cuda: stop if no GPU")
     t.add_argument("--seed", type=int, default=42, help="init, batch order and augmentation (default 42)")
     t.add_argument("--noise", action="store_true", help="mix the 3 training noise recordings into training clips")
+    t.add_argument("--stream", action="store_true",
+                   help="stream-aware: off-centre windows + a 'none' class (implies --noise); name <arch>-official-stream")
     e = sub.add_parser("eval", help="score a trained run on its test split")
     e.add_argument("run")
     e.add_argument("--no-ablations", action="store_true")
@@ -64,7 +66,7 @@ def main():
         from .train import train
         kw = {k: v for k, v in (("epochs", args.epochs), ("patience", args.patience)) if v is not None}
         train(args.arch, args.split, args.run, args.limit, require_cuda=args.device == "cuda", seed=args.seed,
-              noise=args.noise, **kw)
+              noise=args.noise, stream=args.stream, **kw)
     elif args.cmd == "eval":
         from .evaluate import neural
         neural(args.run, ablations=not args.no_ablations)

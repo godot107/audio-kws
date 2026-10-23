@@ -89,8 +89,8 @@ said is a false alarm.
    in quiet, and fire falsely 240–580 times an hour. Held to 10 false alarms an hour, the best catch about
    89% in quiet and 66–69% in noise. Held to 1 an hour, 64–72% in quiet.
 9. **The false alarms come from other words, not from the noise.** At usable settings almost none happen
-   during the pauses. They happen while someone says a different word, often when the window catches
-   only part of it.
+   during the pauses. They happen while someone says a different, similar word: "left" heard in "learn",
+   "stop" in "dog", "off" in "on" or "up" (noise-trained GRU, quiet).
 10. **Streaming is where the CNN's lead was hiding.** Trained on clean audio, the CNN catches 5.5 points more
     than the GRU in quiet (95% interval 4.4–6.7) and 14.6 more in noise (11.1–18.1). That is much more than
     its 0.4-point lead on clips. After noise training the gap disappears: −0.8 points in quiet (−3.3 to +1.7)
@@ -98,10 +98,17 @@ said is a false alarm.
 11. **Noise training matters even more for streaming.** In noise at 10 false alarms an hour it adds 31 points
     for the GRU, 34 for the LSTM and 19 for the CNN.
 
+12. **Training for the stream didn't help (phase 3).** I re-trained each model on one-second windows cut
+    with the word anywhere in them, plus a 36th answer, "none", for windows holding at most a fifth of a word
+    or only noise. It cut false alarms at the loosest setting (GRU: from 371 to 254 an hour during other
+    words). But at 10 false alarms an hour it caught no more commands than plain noise training: between 0.8 points
+    more and 5.1 fewer (only the GRU in quiet is clearly worse, −2.0, 95% interval −3.6 to −0.5), and it cost 0.3–0.5
+    points on clips. It fixed partial words and noise, which weren't the problem. The false alarms that remain are
+    similar-sounding words, and "none" doesn't teach the model to tell "left" from "learn".
+
 Limits: all 35 words were in training, so the "other words" are words the model knows. Everyday speech is
 mostly words it doesn't, which would likely cause more false alarms. At 1 false alarm per hour each condition
-allows only about 7, so those numbers are coarse. The models were trained on centred clips. Training on
-off-centre windows with an explicit "not a command" class is the obvious next step.
+allows only about 7, so those numbers are coarse.
 
 ## Method
 
@@ -117,7 +124,7 @@ off-centre windows with an explicit "not a command" class is the obvious next st
 
 ## Run
 
-See `CLAUDE.md`. `pytest -q` runs 17 unit tests in about 3 seconds.
+See `CLAUDE.md`. `pytest -q` runs 19 unit tests in about 3 seconds.
 
 ## Data and license
 

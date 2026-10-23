@@ -203,10 +203,13 @@ def summary_table(seeds=(42, 43, 44)) -> pd.DataFrame:
     threshold (0.2)."""
     rows = []
     for arch in ("gru", "lstm", "cnn"):
-        for noise in (False, True):
-            runs = [f"{arch}-official" + ("-noise" if noise else "") + ("" if s == 42 else f"-s{s}") for s in seeds]
-            ps = [json.loads((config.RESULTS / f"stream-{r}.json").read_text()) for r in runs]
-            row = {"model": arch, "training": "noise" if noise else "clean"}
+        for training, suffix in (("clean", ""), ("noise", "-noise"), ("stream-aware", "-stream")):
+            runs = [f"{arch}-official{suffix}" + ("" if s == 42 else f"-s{s}") for s in seeds]
+            paths = [config.RESULTS / f"stream-{r}.json" for r in runs]
+            if not all(p.exists() for p in paths):
+                continue
+            ps = [json.loads(p.read_text()) for p in paths]
+            row = {"model": arch, "training": training}
             for cond in CONDITIONS:
                 cs = [curve(p, cond) for p in ps]
                 for b in BUDGETS:

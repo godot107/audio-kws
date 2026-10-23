@@ -119,3 +119,26 @@ def test_stream_smooth_is_causal_mean():
     from kws import stream
     x = np.arange(5, dtype=float)[:, None]
     assert stream.smooth(x, k=3)[:, 0].tolist() == [0, 0.5, 1, 2, 3]
+
+
+def test_word_extent_finds_the_burst():
+    w = np.zeros((1, config.CLIP), np.float32)
+    w[0, 4000:8000] = 0.5
+    on, off = train.word_extent(w)[0]
+    assert 3840 <= on <= 4000 and 8000 <= off <= 8160
+
+
+def test_stream_windows_kinds():
+    n = config.CLIP
+    wb = torch.zeros(300, n)
+    wb[:, 6000:10000] = 1.0
+    ext = torch.tensor([[6000, 10000]] * 300)
+    gen = torch.Generator().manual_seed(0)
+    inside = lambda win: win.sum(1) / 4000
+    k0 = train.stream_windows(wb, ext, torch.zeros(300, dtype=torch.long), 0.2, gen)
+    assert torch.allclose(inside(k0), torch.ones(300))                     # whole word, somewhere
+    assert k0.argmax(1).float().std() > 1000                                # ...at varied positions
+    k1 = train.stream_windows(wb, ext, torch.ones(300, dtype=torch.long), 0.2, gen)
+    assert (inside(k1) <= 0.2 + 1e-3).all() and (inside(k1) > 0).any()
+    k2 = train.stream_windows(wb, ext, torch.full((300,), 2), 0.2, gen)
+    assert (k2 == 0).all()

@@ -24,6 +24,7 @@ WORDS = sorted([
     "seven", "sheila", "six", "stop", "three", "tree", "two", "up", "visual", "wow", "yes", "zero",
 ])
 LABEL = {w: i for i, w in enumerate(WORDS)}
+NONE = len(WORDS)                          # extra "no whole word here" class, only in stream-aware models (phase 3)
 
 # Audio front end (Warden 2018 / most KWS papers): 1 s at 16 kHz, 25 ms windows, 10 ms hop.
 SR = 16_000

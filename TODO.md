@@ -20,12 +20,17 @@
 - [x] Streaming (`python -m kws stream`, 2026-10-23, ~15 min for 18 models): sliding 1 s window, 10 commands, ~6.8 h per
       condition. At <=10 FA/h: noise-trained ~89% caught quiet, 66-69% noisy; clean-trained CNN beats GRU by 5.5/14.6 pts,
       gap gone after noise training. FAs come from other words, not the noise
-- [ ] Streaming follow-up: train on off-centre windows + a "not a command" class; out-of-vocabulary speech (e.g. LibriSpeech)
+- [x] Phase 3 stream-aware training (`scripts/phase3_gpu.sh`, `--stream`, 2026-10-23, 3.1 h): off-centre windows + a 36th "none"
+      class. No gain: at 10 FA/h +0.8 to -5.1 pts vs noise training (only GRU quiet -2.0 excludes 0), clip -0.3 to -0.5 pts.
+      FAs at usable thresholds are similar-word confusions (left/learn, stop/dog, off/on/up), not partial words
+- [ ] Out-of-vocabulary speech in the stream (e.g. LibriSpeech) for an honest FA/h; hard-negative training on confusable pairs
 - [ ] Truly streaming GRU (unidirectional, frame by frame) instead of re-running a 1 s window
 - [ ] Fine-tune AST from the AudioSet checkpoint ourselves (#64) if the GPU budget allows
 
 ## Write-up
 - [ ] Verify PRIOR_ART.md numbers against the papers
-- [ ] README results + "is an RNN enough?" section, blog draft, textbook-kb review (deep learning / speech books)
+- [x] README results + "is an RNN enough?" section
+- [x] Blog draft (`blog.md`, 2026-10-23); proofread before going public
+- [ ] textbook-kb review (deep learning / speech books)
 - [x] Push to GitHub as **private**; public after proofreading
 - [x] Seeds 42/43/44: CNN +0.4 points clean (CI 0.2-0.6) and +2-2.5 in noise over both RNNs; GRU = LSTM

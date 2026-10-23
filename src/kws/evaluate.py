@@ -49,7 +49,7 @@ def summarize(y, pred, speakers):
     top = np.dstack(np.unravel_index(np.argsort(off.ravel())[::-1][:10], off.shape))[0]
     return {
         "accuracy": float(correct.mean()), "accuracy_ci90": speaker_bootstrap(correct, speakers),
-        "macro_f1": float(f1_score(y, pred, average="macro")),
+        "macro_f1": float(f1_score(y, pred, labels=range(len(config.WORDS)), average="macro", zero_division=0)),
         "per_word_recall": {w: float(cm[i, i] / cm[i].sum()) for i, w in enumerate(config.WORDS)},
         "top_confusions": [{"true": config.WORDS[i], "pred": config.WORDS[j], "n": int(off[i, j])} for i, j in top],
         "confusion": cm.tolist(), "n": int(len(y)),
@@ -105,7 +105,8 @@ def neural(run: str, ablations=True):
     x, y = features.load_cache(f"{split}-test")
     pred = tr.predict(model, x, dev).argmax(1).numpy()
     out = {"system": run, "arch": meta["arch"], "split": split, "seed": meta["hp"].get("seed", config.SEED),
-           "train_noises": meta["hp"].get("noise"), **summarize(y, pred, df["speaker"].to_numpy()),
+           "train_noises": meta["hp"].get("noise"), "stream_aware": bool(meta["hp"].get("stream")),
+           "answered_none": float((pred == config.NONE).mean()), **summarize(y, pred, df["speaker"].to_numpy()),
            "params": meta["params"], "size_mb": (config.MODELS / run / "model.safetensors").stat().st_size / 1e6}
     if ablations:
         sp = tr.predict(model, shuffle_frames(x), dev).argmax(1).numpy()
