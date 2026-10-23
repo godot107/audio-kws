@@ -36,10 +36,33 @@ speakers the models never heard. Walkthrough with charts: [`notebooks/02_results
 5. **The hard words are the same for everyone,** transformer included: *tree*/*three*, *forward*/*four*,
    *learn*/*left*.
 
-Limits: one training run per model; the ranges cover test-set sampling, not training randomness. Validation
-accuracy was still rising slightly at the last epoch. CPU latency is one thread, median of 200 passes; the GRU
-was 3 times slower than the larger LSTM in three repeats, which points at PyTorch's CPU kernels rather than the
-architecture.
+### Phase 2: training with noise, and three seeds per model
+
+Each model was trained three times (different random starts), both as above and with background noise mixed
+into training clips. Only three of the six noise recordings were used in training (dishes, an exercise bike,
+white noise); the test below uses the other three (a cat, a running tap, pink noise), which no model heard.
+
+| Model | Clean accuracy | Clean, noise-trained | Unseen noise as loud as speech | Same, noise-trained |
+|---|---|---|---|---|
+| GRU | 96.8% | 96.4% | 62.5% | **85.7%** |
+| LSTM | 96.7% | 96.4% | 56.7% | **85.9%** |
+| Small CNN | 97.2% | 96.2% | 78.0% | **88.2%** |
+
+(Means of three seeds.)
+
+6. **Training with noise is the biggest single improvement in this project.** In loud noise the model has
+   never heard, the GRU goes from 63% to 86% and the LSTM from 57% to 86%. It costs 0.3–0.9 points on clean
+   audio.
+7. **The tie was nearly a tie.** With three seeds, the runs vary by only about 0.1 points, so a small gap shows
+   up: the CNN is ahead by 0.4 points on clean audio (95% interval 0.2–0.6) and 2–2.5 points in loud unseen
+   noise. GRU and LSTM can't be told apart. The answer to "is an RNN enough?" stays yes, but if you ship one
+   small model, ship the noise-trained CNN.
+
+Limits: three seeds per model, and all runs share one test set, so test-set sampling (about ±0.7 points)
+comes on top of the seed intervals. Pink noise is similar to the white noise used in training; the cat and the
+tap are the stronger test, and they improved too. CPU latency is one thread, median of 200 passes; the GRU
+was 3 times slower than the larger LSTM in repeated measurements, which points at PyTorch's CPU kernels
+rather than the architecture.
 
 ## Method
 

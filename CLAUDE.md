@@ -31,6 +31,9 @@ python -m kws report             # markdown table
 python notebooks/build.py        # executes notebooks/01_eda.ipynb, writes reports/eda_*.png
 python notebooks/build_results.py  # executes notebooks/02_results.ipynb from results/*.json
 bash scripts/train_all_gpu.sh    # all of phase 1 on the GPU, ~1.5 h
+python -m kws prepare-waves      # int16 waveform cache of official-train (2.7 GB), needed by --noise
+python -m kws train gru --noise --seed 43   # noise-augmented, run name gru-official-noise-s43 by convention
+bash scripts/phase2_gpu.sh       # phase 2: noise training x 3 seeds + clean seeds 43/44, ~4.5 h, resumable
 ```
 
 ## Key decisions
@@ -47,6 +50,9 @@ bash scripts/train_all_gpu.sh    # all of phase 1 on the GPU, ~1.5 h
   end (same trap as pet-cnn). Every run trains the full schedule and keeps the best validation epoch.
 - **MLflow** (`tracking.py`): experiment `audio-kws` in `mlflow.db` (gitignored); per-epoch loss/accuracy/lr.
   Optional: training warns and continues if MLflow is missing or fails.
+- **Noise training uses only `data.TRAIN_NOISES`** (dishes, exercise bike, white noise), mixed in the waveform
+  domain at 0-20 dB for 80% of clips, then log-mel on the GPU. `HELDOUT_NOISES` (cat, tap, pink) are test-only.
+- **Seeds:** default 42 reproduces phase 1 exactly; seed comparisons are paired by seed, t(0.975, 2) = 4.303.
 - **`--limit` is a seeded random subset.** The caches are sorted by word, so a prefix would hold 3 words.
 
 ## Environment notes

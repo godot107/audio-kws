@@ -15,8 +15,8 @@
 - [ ] Plot attention weights over a few clips
 
 ## Phase 2: findings worth a second experiment
-- [ ] Noise: at 0 dB the CNN keeps 0.76, GRU 0.57, LSTM 0.50 (no noise in training). Next: train with
-      noise augmentation using 3 of the 6 noise files and test on the other 3 (keeps the sweep honest)
+- [x] Noise training (3 files train, 3 held out; `scripts/phase2_gpu.sh`, 2026-10-23): 0 dB held-out GRU 0.63 -> 0.86,
+      LSTM 0.57 -> 0.86, CNN 0.78 -> 0.88; clean cost 0.3-0.9 points
 - [ ] Streaming: run the GRU frame by frame (unidirectional) on a 10 s recording; false alarms per hour
 - [ ] Fine-tune AST from the AudioSet checkpoint ourselves (#64) if the GPU budget allows
 
@@ -24,4 +24,4 @@
 - [ ] Verify PRIOR_ART.md numbers against the papers
 - [ ] README results + "is an RNN enough?" section, blog draft, textbook-kb review (deep learning / speech books)
 - [x] Push to GitHub as **private**; public after proofreading
-- [ ] Seeds: 3 runs per model would turn the tie into a measured tie
+- [x] Seeds 42/43/44: CNN +0.4 points clean (CI 0.2-0.6) and +2-2.5 in noise over both RNNs; GRU = LSTM
