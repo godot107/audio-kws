@@ -25,6 +25,8 @@ LIBRI_SUBSETS = {
     "test-clean": "39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23",
 }
 LIBRI_URL = "https://www.openslr.org/resources/12/{}.tar.gz"
+# Hard negatives for training (phase 5): different speakers from dev/test-clean, so the unfamiliar-speech test stays honest.
+LIBRI_TRAIN = {"train-clean-100": "d4ddd1d5a6ab303066f14971d768ee43278a5f2a0aa43dc716b0e64ecbbbf6e2"}
 
 # The standard V2-35 task: all 35 words, official speaker-disjoint lists (no silence/unknown).
 WORDS = sorted([

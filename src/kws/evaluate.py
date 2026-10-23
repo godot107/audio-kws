@@ -43,14 +43,16 @@ def speaker_bootstrap(correct: np.ndarray, speakers: np.ndarray, n_boot=1000, se
 
 def summarize(y, pred, speakers):
     correct = (pred == y).astype(float)
+    present = np.unique(y)                      # words in this test set (phase-4 models skip their held-out words)
     cm = confusion_matrix(y, pred, labels=range(len(config.WORDS)))
     off = cm.copy()
     np.fill_diagonal(off, 0)
     top = np.dstack(np.unravel_index(np.argsort(off.ravel())[::-1][:10], off.shape))[0]
     return {
         "accuracy": float(correct.mean()), "accuracy_ci90": speaker_bootstrap(correct, speakers),
-        "macro_f1": float(f1_score(y, pred, labels=range(len(config.WORDS)), average="macro", zero_division=0)),
-        "per_word_recall": {w: float(cm[i, i] / cm[i].sum()) for i, w in enumerate(config.WORDS)},
+        "macro_f1": float(f1_score(y, pred, labels=present, average="macro", zero_division=0)),
+        # from `correct`, not the confusion matrix: sklearn drops clips answered "none" (-1) from it
+        "per_word_recall": {config.WORDS[i]: float(correct[y == i].mean()) for i in present},
         "top_confusions": [{"true": config.WORDS[i], "pred": config.WORDS[j], "n": int(off[i, j])} for i, j in top],
         "confusion": cm.tolist(), "n": int(len(y)),
     }
@@ -103,13 +105,21 @@ def neural(run: str, ablations=True):
     split = meta["split"]
     df = test_index(split)
     x, y = features.load_cache(f"{split}-test")
-    pred = tr.predict(model, x, dev).argmax(1).numpy()
+    vocab = tr.vocab(meta)
+    to_global = np.array([config.LABEL.get(w, -1) for w in vocab])       # model output -> word label; "none" -> -1
+    known = np.isin(y, to_global[to_global >= 0])
+    if not known.all():                         # phase 4: score only the words the model was trained on
+        df, x, y = df[known].reset_index(drop=True), np.asarray(x)[known], y[known]
+    guess = lambda xx: to_global[tr.predict(model, xx, dev).argmax(1).numpy()]
+    pred = guess(x)
     out = {"system": run, "arch": meta["arch"], "split": split, "seed": meta["hp"].get("seed", config.SEED),
            "train_noises": meta["hp"].get("noise"), "stream_aware": bool(meta["hp"].get("stream")),
-           "answered_none": float((pred == config.NONE).mean()), **summarize(y, pred, df["speaker"].to_numpy()),
+           "holdout": meta["hp"].get("holdout"), "negatives": bool(meta["hp"].get("negatives")),
+           "answered_none": float((pred == -1).mean()),
+           **summarize(y, pred, df["speaker"].to_numpy()),
            "params": meta["params"], "size_mb": (config.MODELS / run / "model.safetensors").stat().st_size / 1e6}
     if ablations:
-        sp = tr.predict(model, shuffle_frames(x), dev).argmax(1).numpy()
+        sp = guess(shuffle_frames(x))
         out["shuffled_frames_accuracy"] = float((sp == y).mean())
         rng = np.random.default_rng(config.SEED)
         sub = np.sort(rng.choice(len(df), NOISE_CLIPS, replace=False))
@@ -119,7 +129,7 @@ def neural(run: str, ablations=True):
             sweep[name] = {}
             for snr in SNRS:
                 xn = noisy_features(paths, noise, snr)
-                sweep[name][snr] = float((tr.predict(model, xn, dev).argmax(1).numpy() == y[sub]).mean())
+                sweep[name][snr] = float((guess(xn) == y[sub]).mean())
         out["noise_sweep"] = sweep
         out["clean_subset_accuracy"] = float((pred[sub] == y[sub]).mean())
     cpu = model.cpu().eval()

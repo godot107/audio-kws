@@ -112,7 +112,7 @@ def test_stream_detect_and_score():
     ev = pd.DataFrame({"word": ["yes", "bed"], "start": [1.5, 4.5], "end": [2.5, 5.5]})
     s = stream.score(dets, ev)
     assert (s["commands"], s["hits"], s["other_word"], s["pause"], s["wrong_command"]) == (1, 1, 1, 0, 0)
-    assert stream.score([(9.0, yes)], ev)["pause"] == 1
+    assert stream.score([(9.0, "yes")], ev)["pause"] == 1
 
 
 def test_stream_smooth_is_causal_mean():
@@ -142,3 +142,10 @@ def test_stream_windows_kinds():
     assert (inside(k1) <= 0.2 + 1e-3).all() and (inside(k1) > 0).any()
     k2 = train.stream_windows(wb, ext, torch.full((300,), 2), 0.2, gen)
     assert (k2 == 0).all()
+
+
+def test_vocab_defaults_for_older_runs():
+    assert train.vocab({"hp": {}}) == list(config.WORDS)
+    assert train.vocab({"hp": {"n_classes": 36}})[-1] == train.NONE_NAME
+    assert train.vocab({"hp": {"vocab": ["yes", "no"]}}) == ["yes", "no"]
+    assert "bed" in data.HOLDOUT_WORDS and not set(data.HOLDOUT_WORDS) & set(__import__("kws.stream").stream.COMMANDS)

@@ -29,7 +29,10 @@ DEFAULTS = {"epochs": 30, "batch_size": 256, "lr": 3e-3, "weight_decay": 1e-2, "
             "time_mask": 20, "freq_mask": 8, "shift_frames": 10,
             "noise_p": 0.8, "noise_snr_db": [0.0, 20.0],       # used only by noise=True
             "stream_none_edge": 0.15, "stream_none_noise": 0.15,  # used only by stream=True: share of "none" windows
-            "stream_max_partial": 0.2}
+            "stream_max_partial": 0.2,
+            "neg_p": 0.25}                                        # used only by negatives=True: share of "none" pieces
+
+NONE_NAME = "_none_"
 
 
 def device(require_cuda: bool = False):
@@ -86,12 +89,18 @@ def predict(model, x, dev, batch=1024):
 
 def train(arch: str, split: str = "official", run: str | None = None, limit: int | None = None,
           require_cuda: bool = False, seed: int = config.SEED, noise: bool = False, stream: bool = False,
-          **overrides):
+          holdout: bool = False, negatives: bool = False, **overrides):
     """Train `arch` on the `split` caches (official = speaker-disjoint, leaky = random clips).
-    seed: weights init, batch order and augmentation. noise: mix data.TRAIN_NOISES into training clips."""
-    noise = noise or stream
+    seed: weights init, batch order and augmentation. noise: mix data.TRAIN_NOISES into training clips.
+    holdout: leave data.HOLDOUT_WORDS out of training and validation (phase 4). negatives: add a "none" class trained on
+    1 s pieces of LibriSpeech train-clean-100 sentences without commands (phase 5). stream, holdout, negatives imply noise."""
+    noise = noise or stream or holdout or negatives
+    vocab = [w for w in config.WORDS if not (holdout and w in data.HOLDOUT_WORDS)]
+    if stream or negatives:
+        vocab.append(NONE_NAME)
     hp = {**DEFAULTS, **overrides, "seed": seed, "noise": list(data.TRAIN_NOISES) if noise else None,
-          "stream": stream, "n_classes": len(config.WORDS) + (1 if stream else 0)}
+          "stream": stream, "holdout": list(data.HOLDOUT_WORDS) if holdout else None, "negatives": negatives,
+          "vocab": vocab, "n_classes": len(vocab)}
     run = run or f"{arch}-{split}"
     seed_all(seed)
     dev = device(require_cuda)
@@ -101,11 +110,17 @@ def train(arch: str, split: str = "official", run: str | None = None, limit: int
         rng = np.random.default_rng(config.SEED)
         tr_i = np.sort(rng.choice(len(ytr), min(limit, len(ytr)), replace=False))
         va_i = np.sort(rng.choice(len(yva), min(limit // 4, len(yva)), replace=False))
-        xtr, ytr, xva, yva = xtr[tr_i], ytr[tr_i], xva[va_i], yva[va_i]
+    else:
+        tr_i, va_i = np.arange(len(ytr)), np.arange(len(yva))
+    if holdout:                                 # drop the held-out words, renumber the rest into the model's vocab
+        keep = [config.LABEL[w] for w in vocab if w in config.LABEL]
+        tr_i, va_i = tr_i[np.isin(ytr[tr_i], keep)], va_i[np.isin(yva[va_i], keep)]
+    remap = np.full(len(config.WORDS), -1)
+    remap[[config.LABEL[w] for w in vocab if w in config.LABEL]] = np.arange(sum(w in config.LABEL for w in vocab))
+    xtr, ytr, xva, yva = xtr[tr_i], remap[ytr[tr_i]], xva[va_i], remap[yva[va_i]]
     waves = None
     if noise:                                   # int16 waveforms in RAM (~2.7 GB for the full set)
-        waves = features.load_wave_cache(f"{split}-train")
-        waves = np.asarray(waves[tr_i] if limit else waves)
+        waves = np.asarray(features.load_wave_cache(f"{split}-train")[tr_i])
         assert len(waves) == len(ytr)
     xtr = np.asarray(xtr)                       # float16 in RAM (~0.7 GB for the full set)
     model = models.build(arch, n_classes=hp["n_classes"])
@@ -118,11 +133,13 @@ def train(arch: str, split: str = "official", run: str | None = None, limit: int
     gen = torch.Generator().manual_seed(seed)
     if stream:
         batch_x, ytr = _stream_batch(waves, ytr, hp, gen, dev)
+    elif negatives:
+        batch_x, ytr = _negatives_batch(waves, ytr, hp, gen, dev)
     else:
         batch_x = _clean_batch(xtr, hp, gen, dev) if waves is None else _noisy_batch(waves, hp, gen, dev)
     t_start = time.time()
     with tracking.run(run, {"arch": arch, "split": split, "device": dev.type, "limit": limit, "seed": seed,
-                            "noise": bool(noise), "stream": stream}) as tr:
+                            "noise": bool(noise), "stream": stream, "holdout": holdout, "negatives": negatives}) as tr:
         tr.params({**hp, "params": models.n_params(model), "n_train": len(xtr), "n_val": len(xva)})
         best, best_state, history = _epochs(model, batch_x, ytr, xva, yva, hp, dev, run, opt, sched, loss_fn,
                                             gen, t_start, tr)
@@ -208,7 +225,7 @@ def _stream_batch(waves, ytr, hp, gen, dev):
         kind = torch.zeros(b, dtype=torch.long)
         kind[r < hp["stream_none_edge"] + hp["stream_none_noise"]] = 1
         kind[r < hp["stream_none_noise"]] = 2
-        labels[idx] = np.where(kind.numpy() == 0, ytr[idx], config.NONE)
+        labels[idx] = np.where(kind.numpy() == 0, ytr[idx], hp["vocab"].index(NONE_NAME))
         ps = wb.pow(2).mean(1) + 1e-10
         win = stream_windows(wb, extent[idx].to(dev), kind.to(dev), hp["stream_max_partial"], gen)
         which = torch.randint(0, len(noises), (b,), generator=gen)
@@ -222,6 +239,40 @@ def _stream_batch(waves, ytr, hp, gen, dev):
         gain = torch.sqrt(ps / ((bed.pow(2).mean(1) + 1e-10) * 10 ** (snr.to(dev) / 10))) * on.to(dev)
         return augment(features.logmel_torch(win + bed * gain[:, None]).cpu(), hp, gen).to(dev)
     return make, labels
+
+
+def _negatives_batch(waves, ytr, hp, gen, dev):
+    """Like _noisy_batch, but each clip is replaced, with probability neg_p, by a random 1 s piece of LibriSpeech
+    (features.load_negatives) scaled to that clip's power, labelled "none". Writes each batch's labels into the
+    returned array, as _stream_batch does."""
+    noises = [torch.from_numpy(data.noises()[k]).to(dev) for k in data.TRAIN_NOISES]
+    neg = features.load_negatives()
+    snr = tuple(hp["noise_snr_db"])
+    none = hp["vocab"].index(NONE_NAME)
+    labels = np.array(ytr, dtype=np.int64, copy=True)
+
+    def make(idx):
+        b = len(idx)
+        wb = torch.from_numpy(waves[idx].astype(np.float32) / 32768).to(dev)
+        swap = (torch.rand(b, generator=gen) < hp["neg_p"]).numpy()
+        if swap.any():
+            pick = np.sort(torch.randint(0, len(neg), (int(swap.sum()),), generator=gen).numpy())
+            nb = torch.from_numpy(neg[pick].astype(np.float32) / 32768).to(dev)
+            ps = wb[torch.from_numpy(swap).to(dev)].pow(2).mean(1, keepdim=True) + 1e-10
+            nb = nb * torch.sqrt(ps / (nb.pow(2).mean(1, keepdim=True) + 1e-10))
+            wb[torch.from_numpy(swap).to(dev)] = nb
+        labels[idx] = np.where(swap, none, ytr[idx])
+        wb = features.mix_noise_batch(wb, noises, snr, hp["noise_p"], gen)
+        return augment(features.logmel_torch(wb).cpu(), hp, gen).to(dev)
+    return make, labels
+
+
+def vocab(meta: dict) -> list:
+    """Class names in model output order (older runs: the 35 words, plus "none" for stream-aware ones)."""
+    hp = meta.get("hp", {})
+    if hp.get("vocab"):
+        return hp["vocab"]
+    return list(config.WORDS) + ([NONE_NAME] if hp.get("n_classes", len(config.WORDS)) > len(config.WORDS) else [])
 
 
 def _epochs(model, batch_x, ytr, xva, yva, hp, dev, run, opt, sched, loss_fn, gen, t_start, tr):

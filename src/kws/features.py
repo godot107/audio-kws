@@ -114,3 +114,37 @@ def add_noise(wave: np.ndarray, noise: np.ndarray, snr_db: float, rng) -> np.nda
     n = noise[start:start + len(wave)]
     ps, pn = np.mean(wave ** 2) + 1e-10, np.mean(n ** 2) + 1e-10
     return (wave + n * np.sqrt(ps / (pn * 10 ** (snr_db / 10)))).astype(np.float32)
+
+
+def build_negatives(n=120_000, seed=config.SEED, name="libri-neg"):
+    """int16 (n, 16000) cache of random 1 s pieces of LibriSpeech train-clean-100 sentences that contain no command
+    or sound-alike (stream.OOV_BAN), skipping near-silent pieces. Training negatives only (phase 5)."""
+    import soundfile as sf
+    from . import stream
+    utts = stream.oov_utterances(config.LIBRI / "LibriSpeech" / "train-clean-100")
+    rng = np.random.default_rng(seed)
+    per = int(np.ceil(n / len(utts)))
+    out = np.zeros((n, config.CLIP), np.int16)
+    k = 0
+    for i in rng.permutation(len(utts)):
+        x, sr = sf.read(utts[i], dtype="float32")
+        assert sr == config.SR
+        if len(x) < config.CLIP:
+            continue
+        for s0 in rng.integers(0, len(x) - config.CLIP + 1, per):
+            piece = x[s0:s0 + config.CLIP]
+            if np.mean(piece ** 2) < 1e-6:          # mostly silence: not a useful negative
+                continue
+            out[k] = np.clip(piece * 32767, -32768, 32767).astype(np.int16)
+            k += 1
+            if k == n:
+                break
+        if k == n:
+            break
+    out = out[:k]
+    np.save(config.FEATURES / f"{name}-wave.npy", out)
+    return k
+
+
+def load_negatives(name="libri-neg"):
+    return np.load(config.FEATURES / f"{name}-wave.npy", mmap_mode="r", allow_pickle=False)

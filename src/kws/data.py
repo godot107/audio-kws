@@ -42,10 +42,10 @@ def fetch():
     return config.RAW
 
 
-def fetch_librispeech():
-    """dev-clean + test-clean (~5.4 h each), sha256-checked, safely extracted to config.LIBRI."""
+def fetch_librispeech(subsets: dict | None = None):
+    """dev-clean + test-clean (~5.4 h each) by default, sha256-checked, safely extracted to config.LIBRI."""
     config.LIBRI.mkdir(parents=True, exist_ok=True)
-    for name, sha in config.LIBRI_SUBSETS.items():
+    for name, sha in (subsets or config.LIBRI_SUBSETS).items():
         if (config.LIBRI / "LibriSpeech" / name).exists():
             continue
         archive = config.LIBRI / f"{name}.tar.gz"
@@ -118,6 +118,11 @@ def fit_length(x: np.ndarray, n=config.CLIP) -> np.ndarray:
 # three stay unseen, so the sweep on them still measures generalisation.
 TRAIN_NOISES = ("doing_the_dishes", "exercise_bike", "white_noise")
 HELDOUT_NOISES = ("dude_miaowing", "running_tap", "pink_noise")
+
+
+# Phase 4: ten of the 25 non-command words, picked at random (seed 42), left out of training entirely, so the stream
+# can test unfamiliar words recorded the same way as the rest (separating "unknown word" from "different recording").
+HOLDOUT_WORDS = ("bed", "bird", "dog", "forward", "house", "marvin", "seven", "six", "three", "two")
 
 
 def noises() -> dict[str, np.ndarray]:
