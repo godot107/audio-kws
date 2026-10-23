@@ -76,3 +76,24 @@ def test_speaker_bootstrap_is_wider_for_clustered_errors():
     spread = np.tile(np.arange(10), 100)
     w = lambda s: np.diff(evaluate.speaker_bootstrap(correct, s))[0]
     assert w(clustered) > 5 * w(spread)
+
+
+def test_mix_noise_batch_hits_target_snr_and_respects_p():
+    g = torch.Generator().manual_seed(0)
+    waves = torch.randn(64, config.CLIP)
+    noise = [torch.randn(5 * config.CLIP) * 3]
+    mixed = features.mix_noise_batch(waves, noise, (10.0, 10.0), 1.0, g)
+    added = mixed - waves
+    snr = 10 * torch.log10(waves.pow(2).mean(1) / added.pow(2).mean(1))
+    assert torch.allclose(snr, torch.full_like(snr, 10.0), atol=1e-3)
+    assert torch.equal(features.mix_noise_batch(waves, noise, (0.0, 20.0), 0.0, g), waves)
+
+
+def test_logmel_torch_matches_cached_front_end():
+    w = np.random.default_rng(1).normal(scale=0.1, size=(2, config.CLIP)).astype(np.float32)
+    assert np.allclose(features.logmel_torch(torch.from_numpy(w)).numpy(), features.logmel(w), atol=1e-4)
+
+
+def test_training_noises_are_disjoint_from_heldout():
+    assert not set(data.TRAIN_NOISES) & set(data.HELDOUT_NOISES)
+    assert len(data.TRAIN_NOISES) == len(data.HELDOUT_NOISES) == 3

@@ -85,8 +85,14 @@ def fit_length(x: np.ndarray, n=config.CLIP) -> np.ndarray:
     return np.pad(x, (pad // 2, pad - pad // 2))
 
 
+# Noise-augmented training uses three of the six recordings, one from each pair of similar sounds; the other
+# three stay unseen, so the sweep on them still measures generalisation.
+TRAIN_NOISES = ("doing_the_dishes", "exercise_bike", "white_noise")
+HELDOUT_NOISES = ("dude_miaowing", "running_tap", "pink_noise")
+
+
 def noises() -> dict[str, np.ndarray]:
-    """The six long background-noise recordings, for the test-time robustness sweep only."""
+    """The six long background-noise recordings. Only TRAIN_NOISES may be used in training."""
     out = {}
     for p in sorted((config.RAW / "_background_noise_").glob("*.wav")):
         x, sr = sf.read(p, dtype="float32")

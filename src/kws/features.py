@@ -49,6 +49,59 @@ def build_cache(df, name: str, batch=2048):
     return out
 
 
+def build_wave_cache(df, name: str, batch=4096):
+    """Write data/features/<name>-wave.npy: raw 1 s clips as int16 (lossless for 16-bit WAV), same row order
+    as the log-mel cache. Used only for noise-augmented training, which mixes noise into the waveform."""
+    out = config.FEATURES / f"{name}-wave.npy"
+    arr = np.lib.format.open_memmap(out, mode="w+", dtype=np.int16, shape=(len(df), config.CLIP))
+    paths = df["path"].tolist()
+    with ThreadPoolExecutor(8) as pool:
+        for i in range(0, len(paths), batch):
+            waves = np.stack(list(pool.map(data.load_wav, paths[i:i + batch])))
+            arr[i:i + batch] = np.clip(np.round(waves * 32768), -32768, 32767).astype(np.int16)
+    arr.flush()
+    return out
+
+
+def load_wave_cache(name: str):
+    return np.load(config.FEATURES / f"{name}-wave.npy", mmap_mode="r", allow_pickle=False)
+
+
+def mix_noise_batch(waves: torch.Tensor, noises: list[torch.Tensor], snr_db: tuple[float, float], p: float,
+                    gen: torch.Generator) -> torch.Tensor:
+    """Training-time version of add_noise, for a batch on any device. Each clip, with probability p, gets a random
+    1 s slice of a random recording from `noises` at an SNR drawn uniformly from snr_db (waveform power, as in
+    the test sweep)."""
+    b, n = waves.shape
+    dev = waves.device
+    which = torch.randint(0, len(noises), (b,), generator=gen)
+    slices = torch.empty_like(waves)
+    for i in range(b):
+        nz = noises[int(which[i])]
+        start = int(torch.randint(0, len(nz) - n, (1,), generator=gen))
+        slices[i] = nz[start:start + n]
+    snr = snr_db[0] + (snr_db[1] - snr_db[0]) * torch.rand(b, generator=gen)
+    on = (torch.rand(b, generator=gen) < p).float()
+    ps = waves.pow(2).mean(1) + 1e-10
+    pn = slices.pow(2).mean(1) + 1e-10
+    gain = torch.sqrt(ps / (pn * 10 ** (snr.to(dev) / 10))) * on.to(dev)
+    return waves + slices * gain[:, None]
+
+
+_MEL_DEV: dict = {}
+
+
+@torch.no_grad()
+def logmel_torch(waves: torch.Tensor) -> torch.Tensor:
+    """Same front end as logmel(), on the tensor's device (GPU during noise-augmented training)."""
+    key = str(waves.device)
+    if key not in _MEL_DEV:
+        _MEL_DEV[key] = torchaudio.transforms.MelSpectrogram(
+            sample_rate=config.SR, n_fft=config.N_FFT, hop_length=config.HOP, n_mels=config.N_MELS,
+            center=True).to(waves.device)
+    return torch.log(_MEL_DEV[key](waves) + 1e-6)
+
+
 def load_cache(name: str):
     x = np.load(config.FEATURES / f"{name}.npy", mmap_mode="r", allow_pickle=False)
     y = np.load(config.FEATURES / f"{name}-labels.npy", allow_pickle=False)

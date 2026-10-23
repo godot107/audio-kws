@@ -9,6 +9,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("fetch", help="download + extract Speech Commands v0.02 (2.4 GB)")
     sub.add_parser("prepare", help="index clips, write log-mel caches for official and leaky splits")
+    sub.add_parser("prepare-waves", help="int16 waveform cache of official-train (for --noise training, 2.7 GB)")
     b = sub.add_parser("baseline", help="logistic regression on MFCC mean/std")
     b.add_argument("--split", default="official", choices=["official", "leaky"])
     t = sub.add_parser("train", help="train gru | lstm | cnn")
@@ -19,6 +20,8 @@ def main():
     t.add_argument("--run")
     t.add_argument("--patience", type=int, help="stop after N epochs without val improvement (default 0 = off)")
     t.add_argument("--device", default="auto", choices=["auto", "cuda"], help="cuda: stop if no GPU")
+    t.add_argument("--seed", type=int, default=42, help="init, batch order and augmentation (default 42)")
+    t.add_argument("--noise", action="store_true", help="mix the 3 training noise recordings into training clips")
     e = sub.add_parser("eval", help="score a trained run on its test split")
     e.add_argument("run")
     e.add_argument("--no-ablations", action="store_true")
@@ -42,13 +45,22 @@ def main():
                 sel = frame[frame["split"] == part]
                 print(f"caching {split_name}-{part}: {len(sel)} clips")
                 features.build_cache(sel, f"{split_name}-{part}")
+    elif args.cmd == "prepare-waves":
+        import pandas as pd
+        from . import config, features
+        df = pd.read_csv(config.FEATURES / "index.csv")
+        sel = df[df["split"] == "train"]
+        _, y = features.load_cache("official-train")
+        assert (sel["label"].to_numpy() == y).all(), "index.csv order differs from the log-mel cache"
+        print(features.build_wave_cache(sel, "official-train"))
     elif args.cmd == "baseline":
         from .evaluate import baseline
         baseline(args.split)
     elif args.cmd == "train":
         from .train import train
         kw = {k: v for k, v in (("epochs", args.epochs), ("patience", args.patience)) if v is not None}
-        train(args.arch, args.split, args.run, args.limit, require_cuda=args.device == "cuda", **kw)
+        train(args.arch, args.split, args.run, args.limit, require_cuda=args.device == "cuda", seed=args.seed,
+              noise=args.noise, **kw)
     elif args.cmd == "eval":
         from .evaluate import neural
         neural(args.run, ablations=not args.no_ablations)

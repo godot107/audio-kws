@@ -104,7 +104,8 @@ def neural(run: str, ablations=True):
     df = test_index(split)
     x, y = features.load_cache(f"{split}-test")
     pred = tr.predict(model, x, dev).argmax(1).numpy()
-    out = {"system": run, "arch": meta["arch"], "split": split, **summarize(y, pred, df["speaker"].to_numpy()),
+    out = {"system": run, "arch": meta["arch"], "split": split, "seed": meta["hp"].get("seed", config.SEED),
+           "train_noises": meta["hp"].get("noise"), **summarize(y, pred, df["speaker"].to_numpy()),
            "params": meta["params"], "size_mb": (config.MODELS / run / "model.safetensors").stat().st_size / 1e6}
     if ablations:
         sp = tr.predict(model, shuffle_frames(x), dev).argmax(1).numpy()
@@ -152,13 +153,16 @@ def report(split="official"):
     for p in sorted(config.RESULTS.glob(f"{split}-*.json")):
         r = json.loads(p.read_text())
         ci = r["accuracy_ci90"]
-        noise0 = np.mean([v["0"] if "0" in v else v[0] for v in r["noise_sweep"].values()]) if r.get("noise_sweep") else float("nan")
+        sweep = r.get("noise_sweep") or {}
+        at0 = lambda names: np.mean([sweep[k]["0"] for k in names]) if sweep else float("nan")
         name = p.stem.removeprefix(f"{split}-")          # file name, so the 300-clip AST smoke gets its own label
         rows.append(f"| {name} | {r['accuracy']:.3f} | {ci[0]:.3f}–{ci[1]:.3f} | {r['macro_f1']:.3f} "
-                    f"| {r.get('shuffled_frames_accuracy', float('nan')):.3f} | {noise0:.3f} "
+                    f"| {r.get('shuffled_frames_accuracy', float('nan')):.3f} "
+                    f"| {at0(data.TRAIN_NOISES):.3f} | {at0(data.HELDOUT_NOISES):.3f} "
                     f"| {r['params'] / 1e3:,.0f}k | {r.get('cpu_latency_ms', float('nan')):.2f} |")
-    head = ("| System | Accuracy | 90% CI (speaker bootstrap) | Macro F1 | Frames shuffled | Noise @ 0 dB (mean of 6) | Params | CPU ms/clip |\n"
-            "|---|---|---|---|---|---|---|---|")
+    head = ("| System | Accuracy | 90% CI (speaker bootstrap) | Macro F1 | Frames shuffled "
+            "| 0 dB, 3 training noises | 0 dB, 3 held-out noises | Params | CPU ms/clip |\n"
+            "|---|---|---|---|---|---|---|---|---|")
     table = head + "\n" + "\n".join(rows)
     print(table)
     return table

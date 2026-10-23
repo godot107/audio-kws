@@ -1,8 +1,9 @@
 """Train one model on cached log-mel features, with early stopping on validation loss.
 
 Augmentation is SpecAugment-style (time and frequency masks) plus a random time shift of up to
-100 ms. No background-noise mixing at train time: the noise recordings are kept for the test-time
-robustness sweep, so that sweep measures generalisation rather than memorised noise.
+100 ms. By default there is no background-noise mixing, so the test-time noise sweep measures
+generalisation. With noise=True (phase 2), training mixes in only data.TRAIN_NOISES (waveform domain,
+then log-mel on the GPU); the sweep on data.HELDOUT_NOISES stays an honest test.
 
 Weights are saved as safetensors next to a JSON config (architecture, hyper-parameters, metrics,
 data split) - nothing is pickled, and loading is strict.
@@ -17,12 +18,13 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import nn
 
-from . import config, features, models, tracking
+from . import config, data, features, models, tracking
 
 # patience 0 = run the whole one-cycle schedule and keep the best epoch. Stopping early cuts the schedule off
 # before its low-learning-rate end (pet-cnn: patience 5 under a 60-epoch cosine schedule stopped at epoch 14).
 DEFAULTS = {"epochs": 30, "batch_size": 256, "lr": 3e-3, "weight_decay": 1e-2, "patience": 0,
-            "time_mask": 20, "freq_mask": 8, "shift_frames": 10}
+            "time_mask": 20, "freq_mask": 8, "shift_frames": 10,
+            "noise_p": 0.8, "noise_snr_db": [0.0, 20.0]}      # used only by noise=True
 
 
 def device(require_cuda: bool = False):
@@ -37,7 +39,7 @@ def device(require_cuda: bool = False):
     return torch.device("cpu")
 
 
-def seed_all(seed=config.SEED):
+def seed_all(seed: int = config.SEED):
     np.random.seed(seed)
     torch.manual_seed(seed)
 
@@ -78,11 +80,12 @@ def predict(model, x, dev, batch=1024):
 
 
 def train(arch: str, split: str = "official", run: str | None = None, limit: int | None = None,
-          require_cuda: bool = False, **overrides):
-    """Train `arch` on the `split` caches (official = speaker-disjoint, leaky = random clips)."""
-    hp = {**DEFAULTS, **overrides}
+          require_cuda: bool = False, seed: int = config.SEED, noise: bool = False, **overrides):
+    """Train `arch` on the `split` caches (official = speaker-disjoint, leaky = random clips).
+    seed: weights init, batch order and augmentation. noise: mix data.TRAIN_NOISES into training clips."""
+    hp = {**DEFAULTS, **overrides, "seed": seed, "noise": list(data.TRAIN_NOISES) if noise else None}
     run = run or f"{arch}-{split}"
-    seed_all()
+    seed_all(seed)
     dev = device(require_cuda)
     xtr, ytr = features.load_cache(f"{split}-train")
     xva, yva = features.load_cache(f"{split}-val")
@@ -91,6 +94,11 @@ def train(arch: str, split: str = "official", run: str | None = None, limit: int
         tr_i = np.sort(rng.choice(len(ytr), min(limit, len(ytr)), replace=False))
         va_i = np.sort(rng.choice(len(yva), min(limit // 4, len(yva)), replace=False))
         xtr, ytr, xva, yva = xtr[tr_i], ytr[tr_i], xva[va_i], yva[va_i]
+    waves = None
+    if noise:                                   # int16 waveforms in RAM (~2.7 GB for the full set)
+        waves = features.load_wave_cache(f"{split}-train")
+        waves = np.asarray(waves[tr_i] if limit else waves)
+        assert len(waves) == len(ytr)
     xtr = np.asarray(xtr)                       # float16 in RAM (~0.7 GB for the full set)
     model = models.build(arch)
     fit_norm(model, xtr)
@@ -99,12 +107,14 @@ def train(arch: str, split: str = "official", run: str | None = None, limit: int
     steps = hp["epochs"] * int(np.ceil(len(xtr) / hp["batch_size"]))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=hp["lr"], total_steps=steps, pct_start=0.1)
     loss_fn = nn.CrossEntropyLoss(label_smoothing=0.05)
-    gen = torch.Generator().manual_seed(config.SEED)
+    gen = torch.Generator().manual_seed(seed)
+    batch_x = _clean_batch(xtr, hp, gen, dev) if waves is None else _noisy_batch(waves, hp, gen, dev)
     t_start = time.time()
-    with tracking.run(run, {"arch": arch, "split": split, "device": dev.type, "limit": limit}) as tr:
+    with tracking.run(run, {"arch": arch, "split": split, "device": dev.type, "limit": limit, "seed": seed,
+                            "noise": bool(noise)}) as tr:
         tr.params({**hp, "params": models.n_params(model), "n_train": len(xtr), "n_val": len(xva)})
-        best, best_state, history = _epochs(model, xtr, ytr, xva, yva, hp, dev, run, opt, sched, loss_fn, gen,
-                                            t_start, tr)
+        best, best_state, history = _epochs(model, batch_x, ytr, xva, yva, hp, dev, run, opt, sched, loss_fn,
+                                            gen, t_start, tr)
         tr.metrics({"best_val_loss": best, "train_seconds": time.time() - t_start})
     model.load_state_dict(best_state)
     meta = {"run": run, "arch": arch, "split": split, "hp": hp, "params": models.n_params(model),
@@ -114,15 +124,31 @@ def train(arch: str, split: str = "official", run: str | None = None, limit: int
     return model, meta
 
 
-def _epochs(model, xtr, ytr, xva, yva, hp, dev, run, opt, sched, loss_fn, gen, t_start, tr):
+def _clean_batch(xtr, hp, gen, dev):
+    return lambda idx: augment(torch.from_numpy(xtr[idx].astype(np.float32)), hp, gen).to(dev)
+
+
+def _noisy_batch(waves, hp, gen, dev):
+    """Waveform -> + training noise -> log-mel on `dev` -> the same shift/mask augmentation as clean training."""
+    noises = [torch.from_numpy(data.noises()[k]).to(dev) for k in data.TRAIN_NOISES]
+    snr = tuple(hp["noise_snr_db"])
+
+    def make(idx):
+        wb = torch.from_numpy(waves[idx].astype(np.float32) / 32768).to(dev)
+        wb = features.mix_noise_batch(wb, noises, snr, hp["noise_p"], gen)
+        return augment(features.logmel_torch(wb).cpu(), hp, gen).to(dev)
+    return make
+
+
+def _epochs(model, batch_x, ytr, xva, yva, hp, dev, run, opt, sched, loss_fn, gen, t_start, tr):
     best, best_state, bad, history = np.inf, None, 0, []
     for epoch in range(hp["epochs"]):
         model.train()
-        order = torch.randperm(len(xtr), generator=gen).numpy()
+        order = torch.randperm(len(ytr), generator=gen).numpy()
         tot, n = 0.0, 0
         for i in range(0, len(order), hp["batch_size"]):
             idx = np.sort(order[i:i + hp["batch_size"]])
-            xb = augment(torch.from_numpy(xtr[idx].astype(np.float32)), hp, gen).to(dev)
+            xb = batch_x(idx)
             yb = torch.from_numpy(ytr[idx]).to(dev)
             loss = loss_fn(model(xb), yb)
             opt.zero_grad(set_to_none=True)
