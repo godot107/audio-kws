@@ -276,7 +276,8 @@ SYSTEMS = [(arch, training, f"{arch}-official{suffix}")
            for arch in ("gru", "lstm", "cnn")
            for training, suffix in (("clean", ""), ("noise", "-noise"), ("stream-aware", "-stream"),
                                     ("noise + LibriSpeech negatives", "-neg"))] + \
-          [("framegru", "noise + LibriSpeech negatives", "framegru-official")]
+          [("framegru", "v1: one word per 2 s sequence", "framegru-official"),
+           ("framegru", "v2: 3 items per 6 s sequence", "framegru2-official")]
 
 
 def _runs(base: str, seeds) -> list[str]:

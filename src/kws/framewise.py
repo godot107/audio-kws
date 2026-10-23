@@ -4,10 +4,11 @@ The windowed models re-read a whole second every 0.1 s (101 frames per decision)
 carries its state forward, so each new frame costs one GRU step: about 10 times less work per decision, and it
 can answer the moment a word ends.
 
-Training: 2 s sequences cut from [1 s silence | clip | 1 s silence] (the same canvas as stream-aware training),
-with the word fully inside or absent. Frame targets are "none" everywhere except the TARGET_S right after the word
-ends, which carry the word. Training noise as in phase 2, and (like phase 5) a share of sequences are LibriSpeech
-pieces labelled "none" throughout. The posterior every 10th frame feeds the same detector as the windowed models.
+Training (v2): 6 s sequences of 3 items with 0.2-1.5 s pauses: training clips, LibriSpeech pieces ("none") or
+silence, under one noise bed (as in phase 2). Frame targets are "none" everywhere except the TARGET_S right after
+each word ends, which carry the word. v1 trained on 2 s sequences holding a single word; on a continuous stream its
+state drifted (10% of commands caught at 10 false alarms an hour), because it had never heard one word follow
+another. The posterior every 10th frame feeds the same detector as the windowed models.
 
 Over a stream, the GRU runs on overlapping segments in parallel: each segment starts WARMUP_S early from a zero state,
 and the warm-up output is discarded.
@@ -23,7 +24,9 @@ from torch import nn
 
 from . import config, data, features, models, stream, tracking, train as tr
 
-SEQ_S = 2.0
+SEQ_S = 6.0                     # v2: several items per sequence (v1: 2 s, one word)
+ITEMS = 3
+GAP_S = (0.2, 1.5)
 TARGET_S = 0.25
 WARMUP_S = 2.0
 SEGMENT_S = 120.0
@@ -48,47 +51,56 @@ def vocab() -> list:
 
 
 def _batch_maker(waves, ytr, hp, gen, dev):
-    """Returns make(idx) -> (log-mel (B, 40, T), frame labels (B, T))."""
+    """Returns make(idx) -> (log-mel (B, 40, T), frame labels (B, T)), with B = len(idx) // ITEMS.
+
+    Each SEQ_S sequence strings ITEMS items together after a random lead-in, with GAP_S pauses: the clip itself (its
+    word labelled for TARGET_S after the word ends), or, with probability neg_p, a 1 s LibriSpeech piece at the clip's
+    loudness ("none"), or, with probability absent_p, silence. One noise bed covers the whole sequence. v1 (one word per
+    2 s sequence, commit 5ecd6d3) never saw a word follow another, and its state drifted on a continuous stream."""
     noises = [torch.from_numpy(data.noises()[k]).to(dev) for k in data.TRAIN_NOISES]
     neg = features.load_negatives()
-    extent = torch.from_numpy(tr.word_extent(waves))
+    extent = tr.word_extent(waves)
     none = len(config.WORDS)
     n = config.CLIP
     seq = int(SEQ_S * config.SR)
     n_frames = seq // config.HOP + 1
     tgt = int(TARGET_S * config.SR) // config.HOP
+    gap_lo, gap_hi = (int(g * config.SR) for g in GAP_S)
 
     def make(idx):
-        b = len(idx)
-        wb = torch.from_numpy(waves[idx].astype(np.float32) / 32768).to(dev)
-        ps = wb.pow(2).mean(1) + 1e-10
-        canvas = torch.zeros(b, 3 * n, device=dev)
-        canvas[:, n:2 * n] = wb
-        on, off = extent[idx, 0].to(dev).float(), extent[idx, 1].to(dev).float()
-        # sequence start s in canvas samples: word inside needs s <= n + on and s + seq >= n + off + target
-        lo = (n + off + TARGET_S * config.SR - seq).clamp(min=0)
-        hi = (n + on).clamp(max=3 * n - seq)
-        u = torch.rand(b, generator=gen).to(dev)
-        start = (lo + u * (hi - lo).clamp(min=0)).long()
-        absent = torch.rand(b, generator=gen).to(dev) < hp["absent_p"]          # word cut out entirely
-        start = torch.where(absent, torch.zeros_like(start), start)             # [0, seq) is all silence...
-        cut = canvas.gather(1, start[:, None] + torch.arange(seq, device=dev)[None, :])
-        cut = torch.where(absent[:, None], torch.zeros_like(cut), cut)
+        idx = np.asarray(idx)
+        b = len(idx) // ITEMS
+        idx = idx[:b * ITEMS]
+        srt = np.argsort(idx)                                   # sorted reads from the memmap, original order kept
+        w = np.empty((len(idx), n), np.float32)
+        w[srt] = waves[idx[srt]].astype(np.float32) / 32768
+        ps = (w ** 2).mean(1) + 1e-10
+        u = torch.rand(len(idx), generator=gen).numpy()
+        kind = np.where(u < hp["neg_p"], 1, np.where(u < hp["neg_p"] + hp["absent_p"], 2, 0))   # 0 word, 1 neg, 2 silence
+        if (kind == 1).any():
+            pick = np.sort(torch.randint(0, len(neg), (int((kind == 1).sum()),), generator=gen).numpy())
+            nb = neg[pick].astype(np.float32) / 32768
+            w[kind == 1] = nb * np.sqrt(ps[kind == 1, None] / ((nb ** 2).mean(1, keepdims=True) + 1e-10))
+        w[kind == 2] = 0.0
+        gaps = torch.randint(gap_lo, gap_hi + 1, (len(idx),), generator=gen).numpy()
+        lead = torch.randint(0, gap_hi + 1, (b,), generator=gen).numpy()
+        cut = np.zeros((b, seq), np.float32)
         labels = torch.full((b, n_frames), none, dtype=torch.long)
-        end_f = ((n + off - start.float()) / config.HOP).long().cpu()
-        word = torch.from_numpy(np.asarray(ytr[idx], dtype=np.int64))
-        frames = torch.arange(n_frames)[None, :]
-        is_word = (frames >= end_f[:, None]) & (frames < end_f[:, None] + tgt) & ~absent.cpu()[:, None]
-        labels = torch.where(is_word, word[:, None].expand(-1, n_frames), labels)
-        swap = (torch.rand(b, generator=gen) < hp["neg_p"]).numpy()             # LibriSpeech speech, all "none"
-        if swap.any():
-            k = int(swap.sum())
-            pick = np.sort(torch.randint(0, len(neg), (2 * k,), generator=gen).numpy())
-            nb = torch.from_numpy(neg[pick].astype(np.float32) / 32768).to(dev).reshape(k, 2 * n)[:, :seq]
-            sw = torch.from_numpy(swap).to(dev)
-            nb = nb * torch.sqrt(ps[sw][:, None] / (nb.pow(2).mean(1, keepdim=True) + 1e-10))
-            cut[sw] = nb
-            labels[torch.from_numpy(swap)] = none
+        for i in range(b):
+            pos = int(lead[i])
+            for j in range(ITEMS):
+                k = i * ITEMS + j
+                if pos >= seq:
+                    break
+                m = min(n, seq - pos)
+                cut[i, pos:pos + m] = w[k, :m]
+                end = pos + int(extent[idx[k], 1])
+                if kind[k] == 0 and end + TARGET_S * config.SR <= seq:
+                    f = end // config.HOP
+                    labels[i, f:f + tgt] = int(ytr[idx[k]])
+                pos += n + int(gaps[k])
+        cut = torch.from_numpy(cut).to(dev)
+        speech = torch.from_numpy(ps.reshape(b, ITEMS).mean(1)).to(dev)
         which = torch.randint(0, len(noises), (b,), generator=gen)
         bed = torch.empty_like(cut)
         for i in range(b):
@@ -98,7 +110,7 @@ def _batch_maker(waves, ytr, hp, gen, dev):
         lo_db, hi_db = hp["noise_snr_db"]
         snr = lo_db + (hi_db - lo_db) * torch.rand(b, generator=gen)
         use = (torch.rand(b, generator=gen) < hp["noise_p"]).float()
-        gain = torch.sqrt(ps / ((bed.pow(2).mean(1) + 1e-10) * 10 ** (snr.to(dev) / 10))) * use.to(dev)
+        gain = torch.sqrt(speech / ((bed.pow(2).mean(1) + 1e-10) * 10 ** (snr.to(dev) / 10))) * use.to(dev)
         mel = features.logmel_torch(cut + bed * gain[:, None])
         return _mask(mel, hp, gen), labels.to(dev)
     return make
@@ -121,7 +133,8 @@ def _mask(x, hp, gen):
 
 def train(run: str, seed=config.SEED, require_cuda=False, limit=None, **overrides):
     hp = {**HP, **overrides, "seed": seed, "noise": list(data.TRAIN_NOISES), "negatives": True,
-          "vocab": vocab(), "seq_s": SEQ_S, "target_s": TARGET_S}
+          "vocab": vocab(), "seq_s": SEQ_S, "target_s": TARGET_S, "items": ITEMS, "gap_s": list(GAP_S),
+          "version": 2}
     tr.seed_all(seed)
     dev = tr.device(require_cuda)
     xtr, ytr = features.load_cache("official-train")
@@ -139,9 +152,11 @@ def train(run: str, seed=config.SEED, require_cuda=False, limit=None, **override
     xva, yva = features.load_cache("official-val")
     vwaves = np.asarray(_val_waves())
     vmake = _batch_maker(vwaves, yva, {**hp, "time_mask": 0, "freq_mask": 0}, vgen, dev)
-    vbatches = [vmake(np.arange(i, min(i + 256, len(yva)))) for i in range(0, min(len(yva), 4096), 256)]
+    vorder = np.random.default_rng(seed).permutation(len(yva))[:4096]       # shuffled: the cache is sorted by word
+    vbatches = [vmake(vorder[i:i + 64 * ITEMS]) for i in range(0, len(vorder), 64 * ITEMS)]
     opt = torch.optim.AdamW(model.parameters(), lr=hp["lr"], weight_decay=hp["weight_decay"])
-    steps = hp["epochs"] * int(np.ceil(len(ytr) / hp["batch_size"]))
+    per_step = hp["batch_size"] * ITEMS             # clips per step; an epoch still sees every clip once
+    steps = hp["epochs"] * int(np.ceil(len(ytr) / per_step))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=hp["lr"], total_steps=steps, pct_start=0.1)
     loss_fn = nn.CrossEntropyLoss(label_smoothing=0.05)
     best, best_state, history = np.inf, None, []
@@ -152,8 +167,10 @@ def train(run: str, seed=config.SEED, require_cuda=False, limit=None, **override
             model.train()
             order = torch.randperm(len(ytr), generator=gen).numpy()
             tot, cnt = 0.0, 0
-            for i in range(0, len(order), hp["batch_size"]):
-                idx = np.sort(order[i:i + hp["batch_size"]])
+            for i in range(0, len(order), per_step):
+                idx = order[i:i + per_step]
+                if len(idx) < ITEMS:
+                    continue
                 xb, yb = make(idx)
                 logits, _ = model(xb)
                 loss = loss_fn(logits.reshape(-1, logits.shape[-1]), yb.reshape(-1))
@@ -224,8 +241,8 @@ def stream_posteriors(model, wave: np.ndarray, dev) -> np.ndarray:
         batch[i, :, :x.shape[1]] = x
     model.eval()
     out = []
-    for i in range(0, len(pieces), 16):
-        out.append(torch.softmax(model(batch[i:i + 16])[0].float(), -1))
+    for i in range(0, len(pieces), 4):         # 16 needed ~2 GB of GRU workspace (OOM on 8.6 h)
+        out.append(torch.softmax(model(batch[i:i + 4])[0].float(), -1))
     probs = torch.cat(out)                                                               # (S, longest, C)
     full = torch.cat([probs[i, skip:skip + min(seg, t - s0)] for i, ((x, skip), s0) in enumerate(zip(pieces, starts))])
     step = int(stream.HOP_S * 100)

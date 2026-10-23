@@ -163,7 +163,7 @@ cells = [
        "becomes a 1 s window with the word anywhere in it, and a 36th answer, *none*, is trained on windows holding at "
        "most a fifth of a word, or only noise. The *stream-aware* rows in the table above are those models. Paired by "
        "seed against plain noise training:"),
-    code("run_s = lambda a, s: R[f'official-{a}-official-stream' + ('' if s == 42 else f'-s{s}')]\n"
+    code("run_s = lambda a, s, sfx='-stream': R[f'official-{a}-official{sfx}' + ('' if s == 42 else f'-s{s}')]\n"
          "def hits(arch, suffix, cond, budget):\n"
          "    return np.array([stream.at_budget(stream.curve(S(f'{arch}-official{suffix}' + ('' if s == 42 else f'-s{s}')), cond), budget)['hit_rate']\n"
          "                     for s in seeds])\n"
@@ -232,7 +232,30 @@ cells = [
        "in quiet, −7 to +5 in noise) rule out the 15-18 point gap of section 8. So the CNN's trouble with LibriSpeech comes "
        "from how that audio sounds, not from the words being new. Which part (running speech, microphones, rooms) these "
        "tests can't say."),
-    md("## 10. Where the GRU looks\n\nThe recurrent models end with an *attention* layer: a weight for each of the 101 "
+    md("## 10. Teaching the models to ignore speech\n\nPhase 5 re-trains each noise model (3 seeds) with a *none* answer "
+       "that means ordinary speech: for a quarter of the training clips, a 1 s piece of LibriSpeech train-clean-100 (other "
+       "speakers and books than the test in section 8), set to the clip's loudness. Same comparison as section 8, before "
+       "(`-noise`) and after (`-neg`), paired by seed."),
+    code("rows = []\n"
+         "for a in ['gru', 'lstm', 'cnn']:\n"
+         "    row = {'model': a, 'clip accuracy (points)': paired([run_s(a, s, '-neg')['accuracy'] for s in seeds],\n"
+         "                                                        [run(a, 1, s)['accuracy'] for s in seeds])}\n"
+         "    for c in ['quiet', 'noisy']:\n"
+         "        row[f'{c}: unfamiliar <= 10 FA/h, caught (points)'] = paired([caught_oov(a, '-neg', c, s) for s in seeds],\n"
+         "                                                                     [caught_oov(a, '-noise', c, s) for s in seeds])\n"
+         "        row[f'{c}: known words <= 10 FA/h, caught (points)'] = paired(hits(a, '-neg', c, 10), hits(a, '-noise', c, 10))\n"
+         "    rows.append(row)\n"
+         "pd.DataFrame(rows)"),
+    code("pd.DataFrame([{'model': a, **{f'{c}: caught, unfamiliar <= 10 FA/h': np.mean([caught_oov(a, sfx, c, s) for s in seeds])\n"
+         "                                for c in ['quiet', 'noisy']}, 'training': sfx}\n"
+         "              for sfx in ['-noise', '-neg'] for a in ['gru', 'lstm', 'cnn']]).round(3)"),
+    md("**Reading:** the biggest gain since noise training. With unfamiliar speech held to 10 false alarms an hour, the GRU "
+       "goes from 75% to 92% of commands caught in quiet and the CNN from 59% to 90% (+17 to +38 points, all intervals well "
+       "above zero). The price is about half a point on clips and, in noise, about 6 points on the known-word stream for "
+       "the recurrent models. Phase 3's *none* (half-words, noise) didn't help because it targeted the wrong mistakes; "
+       "this one targets the mistakes the models actually make. Caveat: training pieces and test are both LibriSpeech, so "
+       "part of the gain may be learning what audiobooks sound like."),
+    md("## 11. Where the GRU looks\n\nThe recurrent models end with an *attention* layer: a weight for each of the 101 "
        "time slices, saying how much it counts toward the answer. Here are four test clips from the noise-trained GRU "
        "(`python -m kws attention` draws this figure from the test cache)."),
     code("from IPython.display import Image\nImage(str(config.REPORTS / 'results_attention.png'))"),

@@ -224,6 +224,33 @@ It locks onto a short stretch, a tenth to a fifth of a second, inside each word,
 the GRU reads in both directions, that stretch already carries the whole word; it is where the model gathers
 its evidence, not all that it hears.)
 
+## 8. Teaching it what to ignore
+
+Section 6's "none" answer failed because it taught the models to ignore the wrong things: half-words and
+noise. The audiobook test showed what they really need to ignore, which is other people talking.
+
+So I tried "none" once more, this time meaning *ordinary speech*. For a quarter of the training clips, I swapped
+in a one-second piece from a different set of audiobooks (other readers, other books, never used in the test)
+and labelled it "none". Same models, same noise training, three runs each:
+
+| Model | Commands caught, audiobooks held to 10 false alarms/hour, quiet: before → after | Noisy: before → after |
+|---|---|---|
+| GRU | 75% → **92%** | 49% → **76%** |
+| LSTM | 72% → 91% | 46% → 72% |
+| CNN | 59% → 90% | 32% → 70% |
+
+This is the biggest improvement since noise training: 17 to 38 points, all well outside the run-to-run
+variation. At the setting that gives 10 false alarms an hour on known words, the audiobooks now set off 3 to 5
+an hour instead of 68 to 79.
+
+It has a price. The models lose about half a point on single clips, and in loud noise the recurrent models
+catch about 6 points fewer commands on the known-word stream. Saying "none" more often costs some real
+commands. The CNN gains the most and nearly closes the gap: it ends 3 points behind the GRU in quiet and 6 in
+noise.
+
+A caution: the training pieces and the test are both audiobooks. Some of the gain may be the models learning
+what audiobooks sound like, and conversation or a TV in the background may not get all of it.
+
 ## What I'd tell someone building one
 
 1. **Diagnose before you fix.** Counting *which* words caused false alarms would have told me in ten minutes

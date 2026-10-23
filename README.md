@@ -137,6 +137,31 @@ said is a false alarm.
     - So the CNN's weakness on LibriSpeech comes from something else about that audio: whole sentences with the
       words running together, recorded on other microphones in other rooms. These tests can't say which.
 
+16. **Teaching the models to ignore real speech works (phase 5).** I re-trained each noise model (3 seeds) with
+    the "none" answer again, but this time "none" meant a one-second piece of a different set of audiobooks
+    (LibriSpeech train-clean-100: other speakers, other books), swapped in for a quarter of the training clips.
+
+    | Model | Unfamiliar speech held to 10 false alarms/hour, quiet: before → after | Noisy: before → after |
+    |---|---|---|
+    | GRU | 75% → **92%** | 49% → **76%** |
+    | LSTM | 72% → 91% | 46% → 72% |
+    | CNN | 59% → 90% | 32% → 70% |
+
+    - Every gain is clear: +17 to +30 points in quiet and +26 to +38 in noise, all intervals well above zero
+      (GRU in quiet +17.3, 95% interval +15.1 to +19.6).
+    - At the setting that gives 10 false alarms an hour on known words, unfamiliar speech now triggers 3–5 an
+      hour in quiet instead of 68–79.
+    - The cost: 0.4–0.6 points on clips, and on the known-word stream in noise the GRU and LSTM catch 5.6 and
+      5.9 points fewer (the CNN −1.0, interval −13.8 to +11.8). In quiet the known-word cost is 0.3–2.1 points,
+      within noise.
+    - The CNN gains most and nearly catches up: 2.6 points behind the GRU in quiet (−6.4 to +1.2) and 5.9 in
+      noise (−10.8 to −1.0).
+    - Why this "none" worked when phase 3's didn't: phase 3 taught the models to ignore half-words and noise,
+      which weren't causing the false alarms. This one teaches them to ignore the kind of sound that was.
+    - Caveat: the training pieces and the test are both LibriSpeech (different speakers and books). Part of
+      the gain may be the models learning what audiobook audio sounds like, so conversation or TV may not get
+      the full benefit.
+
 Limits: phase 4 rules out unknown words as the cause of the CNN's LibriSpeech gap, but not which difference in the
 recordings causes it. The "caught" numbers in 13 budget
 only the unfamiliar-speech false alarms; a device would also have the known-word ones. At 1 false alarm per hour

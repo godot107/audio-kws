@@ -48,6 +48,7 @@ python -m kws prepare-negatives  # 120k 1 s LibriSpeech pieces -> data/features/
 python -m kws train gru --negatives       # phase 5: noise + "none" from LibriSpeech pieces -> gru-official-neg
 python -m kws framegru train|stream --run framegru-official [--kind oov]  # phase 6: frame-by-frame causal GRU
 bash scripts/phase5_6_gpu.sh     # phases 5-6 + re-evals of the 10 "none"-class models, ~6.5 h
+bash scripts/phase6b_gpu.sh       # FrameGRU v2 (multi-word sequences) x 3 seeds + both streams, ~2.5 h
 ```
 
 ## Key decisions
@@ -88,9 +89,14 @@ bash scripts/phase5_6_gpu.sh     # phases 5-6 + re-evals of the 10 "none"-class 
 - **LibriSpeech negatives (`--negatives`):** `neg_p` 0.25 of training clips are swapped for a train-clean-100 piece
   scaled to that clip's power, labelled none. `oov_utterances` reads only `config.LIBRI_SUBSETS` (dev/test-clean) so
   the training subset can never leak into the unfamiliar-speech test.
-- **FrameGRU (`framewise.py`):** unidirectional 2x160 GRU, 257k params, one posterior per 10 ms frame. Trained on 2 s
-  sequences; target = the word for 0.25 s after it ends, else none. Streams are processed in 120 s segments with 2 s
-  warm-up; every 10th frame's posterior is scored with the same `detect` (`t0 = HOP_S`).
+- **FrameGRU (`framewise.py`):** unidirectional 2x160 GRU, 257k params, one posterior per 10 ms frame. Streams are processed
+  in 120 s segments with 2 s warm-up (batch of 4 segments; 16 hit OOM on the 8.6 h stream); every 10th frame's posterior is
+  scored with the same `detect` (`t0 = HOP_S`). v1 (`framegru-official*`, commit 5ecd6d3) trained on 2 s sequences with one
+  word: its state drifted on a stream (10% caught at 10 FA/h; resetting every 1-2 s recovered ~25/28 on a 3-min sample).
+  v2 (`framegru2-official*`): 6 s sequences of 3 items (clip / LibriSpeech piece / silence) with 0.2-1.5 s gaps, target =
+  the word for 0.25 s after it ends, else none.
+- **Phase 5 result (2026-10-23):** LibriSpeech negatives lift commands caught with unfamiliar speech held to 10 FA/h by
+  +17 to +38 points (GRU 75 -> 92% quiet); cost ~0.5 pt on clips and ~6 pts on the noisy known-word stream for the RNNs.
 - **`--limit` is a seeded random subset.** The caches are sorted by word, so a prefix would hold 3 words.
 
 ## Environment notes
