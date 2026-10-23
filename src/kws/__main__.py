@@ -8,6 +8,7 @@ def main():
     ap = argparse.ArgumentParser(prog="kws")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("fetch", help="download + extract Speech Commands v0.02 (2.4 GB)")
+    sub.add_parser("fetch-librispeech", help="LibriSpeech dev-clean + test-clean (~700 MB), for the out-of-vocabulary stream")
     sub.add_parser("prepare", help="index clips, write log-mel caches for official and leaky splits")
     sub.add_parser("prepare-waves", help="int16 waveform cache of official-train (for --noise training, 2.7 GB)")
     b = sub.add_parser("baseline", help="logistic regression on MFCC mean/std")
@@ -32,7 +33,10 @@ def main():
     st = sub.add_parser("stream", help="false alarms per hour on continuous test-speaker streams")
     st.add_argument("runs", nargs="+")
     st.add_argument("--limit-s", type=float, help="score only the first N seconds of each stream (smoke test)")
+    st.add_argument("--oov", action="store_true", help="LibriSpeech sentences without commands instead of test clips")
     sub.add_parser("stream-report", help="results/stream_summary.md from results/stream-*.json")
+    at = sub.add_parser("attention", help="reports/results_attention.png: RNN attention weights over example clips")
+    at.add_argument("--run", default="gru-official-noise")
     r = sub.add_parser("report")
     r.add_argument("--split", default="official", choices=["official", "leaky"])
     args = ap.parse_args()
@@ -40,6 +44,9 @@ def main():
     if args.cmd == "fetch":
         from .data import fetch
         print(fetch())
+    elif args.cmd == "fetch-librispeech":
+        from .data import fetch_librispeech
+        print(fetch_librispeech())
     elif args.cmd == "prepare":
         from . import config, data, features
         df = data.index()
@@ -75,10 +82,13 @@ def main():
         run(args.limit)
     elif args.cmd == "stream":
         from .stream import run
-        run(args.runs, args.limit_s)
+        run(args.runs, args.limit_s, kind="oov" if args.oov else "words")
     elif args.cmd == "stream-report":
         from .stream import report as stream_report
         print(stream_report())
+    elif args.cmd == "attention":
+        from .evaluate import attention_figure
+        print(attention_figure(args.run))
     elif args.cmd == "report":
         from .evaluate import report
         report(args.split)

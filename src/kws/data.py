@@ -6,6 +6,7 @@ clips at random with the same sizes: the contrast shows how much a speaker leak 
 """
 from __future__ import annotations
 
+import hashlib
 import tarfile
 import urllib.request
 
@@ -39,6 +40,34 @@ def fetch():
         with tarfile.open(archive) as t:
             t.extractall(config.RAW, filter="data")      # refuses absolute paths / traversal
     return config.RAW
+
+
+def fetch_librispeech():
+    """dev-clean + test-clean (~5.4 h each), sha256-checked, safely extracted to config.LIBRI."""
+    config.LIBRI.mkdir(parents=True, exist_ok=True)
+    for name, sha in config.LIBRI_SUBSETS.items():
+        if (config.LIBRI / "LibriSpeech" / name).exists():
+            continue
+        archive = config.LIBRI / f"{name}.tar.gz"
+        if not archive.exists():
+            url = config.LIBRI_URL.format(name)
+            print("downloading", url)
+            req = urllib.request.Request(url, headers={"User-Agent": "audio-kws/0.1 (contact@willieman.com)"})
+            part = archive.with_suffix(".part")
+            with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as f:
+                while chunk := r.read(1 << 20):
+                    f.write(chunk)
+            part.rename(archive)
+        h = hashlib.sha256()
+        with open(archive, "rb") as f:
+            while chunk := f.read(1 << 24):
+                h.update(chunk)
+        if h.hexdigest() != sha:
+            archive.rename(archive.with_suffix(".bad"))
+            raise SystemExit(f"{archive.name}: sha256 mismatch; moved aside, re-run to download again")
+        with tarfile.open(archive) as t:
+            t.extractall(config.LIBRI, filter="data")
+    return config.LIBRI / "LibriSpeech"
 
 
 def speaker(path: str) -> str:

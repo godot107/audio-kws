@@ -55,8 +55,8 @@ white noise); the test below uses the other three (a cat, a running tap, pink no
    audio.
 7. **The tie was nearly a tie.** With three seeds, the runs vary by only about 0.1 points, so a small gap shows
    up: the CNN is ahead by 0.4 points on clean audio (95% interval 0.2–0.6) and 2–2.5 points in loud unseen
-   noise. GRU and LSTM can't be told apart. The answer to "is an RNN enough?" stays yes, but if you ship one
-   small model, ship the noise-trained CNN.
+   noise. GRU and LSTM can't be told apart. On clips alone, the noise-trained CNN would be the one to ship;
+   finding 13 reverses that once the device has to ignore unfamiliar speech.
 
 Limits: three seeds per model, and all runs share one test set, so test-set sampling (about ±0.7 points)
 comes on top of the seed intervals. Pink noise is similar to the white noise used in training; the cat and the
@@ -106,9 +106,27 @@ said is a false alarm.
     points on clips. It fixed partial words and noise, which weren't the problem. The false alarms that remain are
     similar-sounding words, and "none" doesn't teach the model to tell "left" from "learn".
 
-Limits: all 35 words were in training, so the "other words" are words the model knows. Everyday speech is
-mostly words it doesn't, which would likely cause more false alarms. At 1 false alarm per hour each condition
-allows only about 7, so those numbers are coarse.
+13. **Unfamiliar speech is the real test, and there the recurrent models win.** I added 7.2 hours of read
+    audiobook speech (LibriSpeech) with every sentence containing a command or a sound-alike removed, at the same
+    loudness over the same noises (8.6 hours of stream per condition). Every firing there is a false alarm.
+    - At the setting that gave 10 false alarms an hour on known words, unfamiliar speech triggers **48–113 an
+      hour** in quiet, 5 to 11 times more.
+    - Set the threshold so unfamiliar speech stays within 10 an hour, and the noise-trained models catch 75% (GRU), 72%
+      (LSTM) and **59% (CNN)** of commands in quiet; 49%, 46% and 32% in noise.
+    - The CNN, ahead on known words, is now 15.4 points *behind* the GRU in quiet (95% interval −19.8 to
+      −11.0) and 17.6 behind in noise (−23.9 to −11.4). It is quicker to mistake unfamiliar words for commands.
+    - The "none" class of phase 3 still doesn't help (−0.9 to −4.9 points).
+
+![Attention weights of the GRU](reports/results_attention.png)
+
+14. **Where the GRU looks.** Its attention puts nearly all the weight on a 0.1–0.2 s stretch inside each word,
+    never on the silence around it (four example clips). Because the GRU reads in both directions, the state at that peak already
+    carries the whole word, so this shows where it summarises rather than all it hears.
+
+Limits: LibriSpeech is read speech recorded differently from Speech Commands, so part of its effect may be the
+change of recording, not only the unfamiliar words (a real device faces both). The "caught" numbers in 13 budget
+only the unfamiliar-speech false alarms; a device would also have the known-word ones. At 1 false alarm per hour
+each condition allows only about 7, so those numbers are coarse.
 
 ## Method
 
@@ -119,7 +137,8 @@ allows only about 7, so those numbers are coarse.
 - **Models:** bidirectional GRU/LSTM with attention pooling; a 3-block CNN; logistic regression baseline.
 - **Evaluation:** accuracy with a speaker-level bootstrap 90% CI, macro F1, per-word recall, confusions,
   frame-shuffle ablation, a noise sweep (6 recordings x 20/10/5/0 dB, none seen in training), CPU latency,
-  and a streaming test (commands caught vs false alarms per hour on continuous test-speaker audio).
+  and a streaming test (commands caught vs false alarms per hour on continuous test-speaker audio, plus
+  LibriSpeech sentences without commands as unfamiliar speech).
 - **Weights:** safetensors + JSON config. No pickle anywhere.
 
 ## Run
@@ -127,5 +146,8 @@ allows only about 7, so those numbers are coarse.
 See `CLAUDE.md`. `pytest -q` runs 19 unit tests in about 3 seconds.
 
 ## Data and license
+
+LibriSpeech (Panayotov et al. 2015, dev-clean + test-clean, CC BY 4.0) is used only as unfamiliar speech in the
+streaming test; downloaded at runtime, sha256-checked, never committed.
 
 Pete Warden, *Speech Commands: A Dataset for Limited-Vocabulary Speech Recognition*, 2018, CC BY 4.0.

@@ -15,9 +15,10 @@ so a 1 s window slides along it every 100 ms and the model must decide when a co
   pauses (noise only), or a wrong command during a command. False alarms per hour of stream, and the
   share of commands caught, for a sweep of thresholds.
 
-Caveat: all 35 words were in training, so "other words" here are words the model knows. Real
-everyday speech is unknown words, which would cause more false alarms; the noise-only pauses are the
-one truly unseen part.
+Caveat: all 35 words were in training, so "other words" here are words the model knows. The
+out-of-vocabulary streams (`kind="oov"`) fix that: LibriSpeech read speech (dev-clean + test-clean), only
+sentences with no command and no sound-alike (know, write, rite...), laid out the same way at the same speech
+level. Every firing there is a false alarm.
 """
 from __future__ import annotations
 
@@ -105,7 +106,7 @@ def detect(post: np.ndarray, threshold: float, cmd_idx) -> list[tuple[float, int
 def score(dets, events: pd.DataFrame) -> dict:
     """Match detections to command utterances; classify every other detection as a false alarm."""
     starts, ends = events["start"].to_numpy(), events["end"].to_numpy()
-    labels = events["word"].map(config.LABEL).to_numpy()
+    labels = events["word"].map(config.LABEL).fillna(-1).astype(int).to_numpy()
     is_cmd = events["word"].isin(COMMANDS).to_numpy()
     hit = np.zeros(len(events), bool)
     fa = {"other_word": 0, "pause": 0, "wrong_command": 0}
@@ -125,6 +126,57 @@ def score(dets, events: pd.DataFrame) -> dict:
     return {"commands": int(is_cmd.sum()), "hits": int(hit[is_cmd].sum()), **fa}
 
 
+# Commands and words that sound the same; a LibriSpeech sentence containing any of them is left out.
+OOV_BAN = {"YES", "NO", "KNOW", "UP", "DOWN", "LEFT", "RIGHT", "WRITE", "WRIGHT", "RITE", "ON", "OFF", "STOP", "GO"}
+
+
+def oov_utterances() -> list:
+    out = []
+    for t in sorted((config.LIBRI / "LibriSpeech").glob("*/*/*/*.trans.txt")):
+        for line in t.read_text().splitlines():
+            uid, *words = line.split()
+            if not any(w.split("'")[0] in OOV_BAN for w in words):
+                out.append(t.parent / f"{uid}.flac")
+    return out
+
+
+def speech_power(n=2000, seed=config.SEED) -> float:
+    """Mean power of Speech Commands test clips (as read, with their own pauses): the level OOV speech is set to."""
+    df = evaluate.test_index("official")
+    idx = np.random.default_rng(seed).choice(len(df), n, replace=False)
+    return float(np.mean([np.mean(sf.read(config.RAW / p, dtype="float32")[0] ** 2) for p in df["path"].iloc[idx]]))
+
+
+def oov_streams(seed=config.SEED):
+    """Same layout as streams(), with LibriSpeech sentences instead of clips, each scaled to the clips' mean power,
+    over the same held-out noise beds at the same levels."""
+    utts = oov_utterances()
+    ps = speech_power()
+    rng = np.random.default_rng(seed)
+    parts = np.array_split(rng.permutation(len(utts)), len(data.HELDOUT_NOISES))
+    nz = data.noises()
+    for k, (noise_name, part) in enumerate(zip(data.HELDOUT_NOISES, parts)):
+        r = np.random.default_rng([seed, k, 1])
+        pieces, events, t = [], [], 0
+        for i in part:
+            x, sr = sf.read(utts[i], dtype="float32")
+            assert sr == config.SR
+            x = x * np.float32(np.sqrt(ps / (np.mean(x ** 2) + 1e-10)))
+            gap = int(r.uniform(*GAP_S) * config.SR)
+            pieces += [np.zeros(gap, np.float32), x]
+            events.append(("_oov_", (t + gap) / config.SR, (t + gap + len(x)) / config.SR))
+            t += gap + len(x)
+        pieces.append(np.zeros(int(GAP_S[1] * config.SR), np.float32))
+        speech = np.concatenate(pieces)
+        noise = nz[noise_name]
+        reps = int(np.ceil(len(speech) / len(noise))) + 1
+        start = int(r.integers(0, len(noise)))
+        bed = (np.tile(noise, reps)[start:start + len(speech)] * np.sqrt(ps / float(np.mean(noise ** 2)))).astype(np.float32)
+        ev = pd.DataFrame(events, columns=["word", "start", "end"])
+        for cond, snr in CONDITIONS.items():
+            yield noise_name, cond, mix(speech, bed, snr), ev
+
+
 def streams(seed=config.SEED):
     """The fixed set of streams: (noise, condition, wave, events). Same for every model."""
     df = evaluate.test_index("official")
@@ -139,14 +191,15 @@ def streams(seed=config.SEED):
             yield noise_name, cond, mix(speech, bed, snr), ev
 
 
-def run(runs: list[str], limit_s: float | None = None):
-    """Score every run on the same streams; write results/stream-<run>.json."""
+def run(runs: list[str], limit_s: float | None = None, kind: str = "words"):
+    """Score every run on the same streams; write results/stream-<run>.json (kind="words": the Speech Commands
+    test clips) or results/oov-<run>.json (kind="oov": LibriSpeech sentences without commands)."""
     from . import train as tr
     dev = tr.device()
     cmd_idx = np.array([config.LABEL[c] for c in COMMANDS])
     models_ = {r: tr.load(r)[0].to(dev) for r in runs}
     res = {r: {} for r in runs}
-    for noise_name, cond, wave, ev in streams():
+    for noise_name, cond, wave, ev in (streams() if kind == "words" else oov_streams()):
         if limit_s:
             wave, ev = wave[:int(limit_s * config.SR)], ev[ev["end"] < limit_s - 1]
         hours = len(wave) / config.SR / 3600
@@ -158,7 +211,8 @@ def run(runs: list[str], limit_s: float | None = None):
     for r in runs:
         payload = {"system": r, "commands": list(COMMANDS), "hop_s": HOP_S, "smooth": SMOOTH,
                    "refractory_s": REFRACTORY_S, "conditions": CONDITIONS, "results": res[r]}
-        (config.RESULTS / f"stream-{r}{'-limit' if limit_s else ''}.json").write_text(json.dumps(payload, indent=1))
+        prefix = "stream" if kind == "words" else "oov"
+        (config.RESULTS / f"{prefix}-{r}{'-limit' if limit_s else ''}.json").write_text(json.dumps(payload, indent=1))
     return res
 
 
@@ -174,7 +228,7 @@ def curve(payload: dict, cond: str) -> pd.DataFrame:
                 if k != "hours":
                     tot[k] += r[k]
         fa = tot["other_word"] + tot["pause"] + tot["wrong_command"]
-        rows.append({"threshold": th, "hit_rate": tot["hits"] / tot["commands"], "fa_per_hour": fa / tot["hours"],
+        rows.append({"threshold": th, "hit_rate": tot["hits"] / tot["commands"] if tot["commands"] else float("nan"), "fa_per_hour": fa / tot["hours"],
                      **{f"fa_{k}_per_hour": tot[k] / tot["hours"] for k in ("other_word", "pause", "wrong_command")}})
     return pd.DataFrame(rows)
 
@@ -226,5 +280,37 @@ def report(seeds=(42, 43, 44)) -> str:
           f"10 commands, 1 s window every {HOP_S} s, {SMOOTH}-window average, {REFRACTORY_S} s refractory. "
           "Test speakers over held-out noise (cat, tap, pink), quiet = 20 dB, noisy = 5 dB. Mean of seeds "
           f"{', '.join(map(str, seeds))}.\n\n" + _md_table(summary_table(seeds)) + "\n")
+    oov = oov_table(seeds)
+    if len(oov):
+        md += ("\n## Unfamiliar speech (LibriSpeech sentences without commands)\n\n"
+               "False alarms per hour on 7.2 h of read speech the models never trained on, and commands caught when the "
+               "threshold must keep that under 10 an hour.\n\n" + _md_table(oov) + "\n")
     (config.RESULTS / "stream_summary.md").write_text(md)
     return md
+
+
+def oov_table(seeds=(42, 43, 44), budget=10) -> pd.DataFrame:
+    """Out-of-vocabulary check, mean over seeds, per condition:
+    - the false-alarm rate on LibriSpeech at the threshold that held the known-word stream to `budget`;
+    - the share of commands caught when the threshold is instead set so LibriSpeech stays within `budget`."""
+    rows = []
+    for arch in ("gru", "lstm", "cnn"):
+        for training, suffix in (("clean", ""), ("noise", "-noise"), ("stream-aware", "-stream")):
+            runs = [f"{arch}-official{suffix}" + ("" if s == 42 else f"-s{s}") for s in seeds]
+            paths = [(config.RESULTS / f"stream-{r}.json", config.RESULTS / f"oov-{r}.json") for r in runs]
+            if not all(a.exists() and b.exists() for a, b in paths):
+                continue
+            row = {"model": arch, "training": training}
+            for cond in CONDITIONS:
+                fa_oov, caught = [], []
+                for a, b in paths:
+                    words, oov = curve(json.loads(a.read_text()), cond), curve(json.loads(b.read_text()), cond)
+                    th = at_budget(words, budget)["threshold"]
+                    fa_oov.append(float(oov.loc[oov.threshold == th, "fa_per_hour"].iloc[0]) if th is not None else np.nan)
+                    ok = oov[oov.fa_per_hour <= budget]
+                    th2 = ok.threshold.min() if len(ok) else None      # the loosest threshold within budget
+                    caught.append(float(words.loc[words.threshold == th2, "hit_rate"].iloc[0]) if th2 is not None else 0.0)
+                row[f"{cond}: unfamiliar-speech FA/h at the known-word {budget}/h setting"] = np.mean(fa_oov)
+                row[f"{cond}: caught with unfamiliar speech held to {budget}/h"] = np.mean(caught)
+            rows.append(row)
+    return pd.DataFrame(rows)

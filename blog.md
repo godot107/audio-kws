@@ -1,4 +1,4 @@
-# 97% accurate, and it still misses one command in ten
+# 97% accurate, and it still misses one command in four
 
 *Small neural networks that recognise spoken words, tested the way a device would use them.*
 
@@ -10,7 +10,7 @@ what do bigger or different models really buy you?**
 The usual way to answer that is a leaderboard: one test set, one accuracy number, and the bigger model wins by
 a point. I wanted the parts the leaderboard skips. Does the model really use the order of the sounds? Does it
 cope with background noise it never heard? And, most of all, does a model that is 97% accurate on neat
-one-second clips still work when it has to listen to a continuous stream?
+one-second clips still work when it has to listen to a continuous stream of ordinary talk?
 
 Code, results and an executed notebook: [github.com/godot107/audio-kws](https://github.com/godot107/audio-kws).
 
@@ -145,9 +145,10 @@ For the noise-trained GRU in a quiet room, the most common were "left" heard in 
 "off" in "on" or "up", and "no" or "go" in "down". The clip test counts these confusions too, but a stream
 gives each one many chances to fire, as the window slides across the word.
 
-**The CNN's real advantage was hidden.** On clean clips it led by 0.4 points. In the stream, trained on clean
+**The CNN's advantage seemed to have been hidden.** On clean clips it led by 0.4 points. In the stream, trained on clean
 audio, it catches 5.5 points more than the GRU in quiet and 15 points more in noise. My guess is that looking at the whole
 picture at once copes better with a word sitting off-centre than reading it in order, but I haven't tested that.
+Hold that thought; section 7 turns it around.
 
 **Noise training closes that gap.** After noise training the three models are within noise of each other in
 the stream (−0.8 points in quiet, 95% interval −3.3 to +1.7). And noise training adds even more here than on
@@ -170,23 +171,67 @@ weren't what caused the false alarms. The ones that survive at usable settings a
 "none" answer doesn't teach a model to tell "left" from "learn". That would take training on those confusable
 pairs, or on real conversation full of words the device doesn't know.
 
+## 7. Words it has never heard
+
+Everything so far had a hidden kindness. The "other words" in the stream were the 25 non-command words of the
+dataset, and the models had trained on all of them. A real device mostly hears words it has never been taught:
+"the", "kitchen", "Tuesday".
+
+So I added that. LibriSpeech (Panayotov et al., 2015) is a collection of people reading audiobooks aloud. I
+took 7.2 hours of it and removed every sentence containing a command or a word that sounds like one ("know",
+"write"). I set it to the same loudness, over the same unseen noises, with the same pauses. Here nothing should
+ever fire, so every firing is a false alarm.
+
+At the setting that gave 10 false alarms an hour on the known words, this ordinary speech set them off **48 to
+113 times an hour** in a quiet room: 5 to 11 times more. The known-word test had badly understated the
+problem.
+
+Choose the threshold so that unfamiliar speech triggers at most 10 false alarms an hour, and see how many
+commands still get through (noise-trained models, mean of three runs):
+
+| Model | Quiet room | Noisy |
+|---|---|---|
+| GRU | **75%** | **49%** |
+| LSTM | 72% | 46% |
+| CNN | 59% | 32% |
+
+**The ranking flips.** The CNN, which led or tied on every known-word test, is now 15 points behind the GRU in
+quiet (95% interval 11 to 20 points) and 18 behind in noise. It is quicker to mistake unfamiliar words for
+commands. The recurrent models, reading the sound in order, turn out to be better at saying "that wasn't one of
+mine". The "none" answer from section 6 still didn't help.
+
+One caveat: the audiobooks were recorded differently from the Speech Commands clips, so part of this may be the
+change of microphone and room rather than the unfamiliar words alone. A real device faces both.
+
+As a last look inside, here is where the GRU's attention goes. The attention layer gives each tenth of a second
+a weight for how much it counts toward the answer:
+
+![Attention](https://raw.githubusercontent.com/godot107/audio-kws/master/reports/results_attention.png)
+
+It locks onto a short stretch, a tenth to a fifth of a second, inside each word, and ignores the silence. (Because
+the GRU reads in both directions, that stretch already carries the whole word; it is where the model gathers
+its evidence, not all that it hears.)
+
 ## What I'd tell someone building one
 
 1. **Diagnose before you fix.** Counting *which* words caused false alarms would have told me in ten minutes
    that the three-hour stream-training run was aimed at the wrong problem.
-2. **Test the way the product runs.** A clip benchmark measured the wrong thing. The streaming test changed the
-   ranking (the CNN pulled ahead) and the scale of the problem (one command in ten missed, not three in a hundred).
+2. **Test the way the product runs, including what it should ignore.** The ranking changed twice: the CNN pulled
+   ahead on a stream of known words, then fell well behind on unfamiliar speech. The scale changed too: from three
+   commands in a hundred missed to about one in four.
 3. **Train with noise, and test with different noise.** Holding back half the noise recordings is cheap, and it
    is the only way to know whether the improvement will carry over.
 4. **Repeat runs before you believe a small gap.** Three repeats turned "tied" into "the CNN is 0.4 points
    ahead, for sure", and turned "15 points ahead in the stream" into "tied, once both are noise-trained".
-5. **A recurrent network is enough** for a ten-command device, if it is trained with noise. The big transformer's
-   extra point costs 300 times the size.
+5. **A recurrent network is enough, and here it is the better choice.** Trained with noise, the GRU matched the CNN
+   on known words and beat it clearly on unfamiliar speech. The big transformer's extra point on clips costs 300
+   times the size.
 
 ## Limits
 
-- **Every word was known.** The models trained on all 35 words, so the "other words" in the stream are words
-  they know. Real conversation is mostly words they don't, which would probably mean more false alarms.
+- **Unfamiliar speech is read aloud, not conversation.** Audiobook reading is clearer than people talking over
+  each other, so real false-alarm rates could be higher still. The "caught" numbers in section 7 count only the
+  unfamiliar-speech false alarms; a device would also have the known-word ones.
 - **One dataset, single words on cue.** Speech Commands was recorded by volunteers saying single words into their own
   microphones. Far-field audio across a room would be harder.
 - **One false alarm per hour is a coarse number here:** each 6.8-hour condition allows only about seven.
@@ -197,5 +242,7 @@ pairs, or on real conversation full of words the device doesn't know.
 ## Data and credit
 
 Pete Warden, *Speech Commands: A Dataset for Limited-Vocabulary Speech Recognition* (2018), CC BY 4.0.
+Vassil Panayotov, Guoguo Chen, Daniel Povey and Sanjeev Khudanpur, *LibriSpeech: an ASR corpus based on public
+domain audio books* (ICASSP 2015), CC BY 4.0; dev-clean and test-clean, used only as unfamiliar speech.
 Yuan Gong, Yu-An Chung and James Glass, *AST: Audio Spectrogram Transformer* (Interspeech 2021); checkpoint
 `MIT/ast-finetuned-speech-commands-v2`, scored, not retrained.

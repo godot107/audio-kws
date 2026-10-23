@@ -11,7 +11,7 @@ HERE = Path(__file__).parent
 md, code = nbf.v4.new_markdown_cell, nbf.v4.new_code_cell
 
 cells = [
-    md("# Phase 1 results: is an RNN enough?\n\nEvery number here is read from `results/*.json`, written by "
+    md("# Results: is an RNN enough?\n\nEvery number here is read from `results/*.json`, written by "
        "`python -m kws eval` after training on the GPU (`scripts/train_all_gpu.sh`). The test set is the official "
        "Speech Commands test list: 11,005 clips from 250 speakers who never appear in training."),
     code("import json, numpy as np, pandas as pd, matplotlib.pyplot as plt\n"
@@ -175,12 +175,41 @@ cells = [
        "commands (only the GRU in quiet is clearly worse; the other intervals include zero) and costs 0.3-0.5 points on clips. It did cut "
        "false alarms at the loosest thresholds, but those settings are unusable anyway. The false alarms that remain at "
        "usable thresholds are similar-sounding words, and a *none* class doesn't help with those."),
+    md("## 8. Unfamiliar speech\n\nIn the stream so far, every word was one of the 35 the models trained on. A real device "
+       "hears mostly other words. So the same test runs on 7.2 hours of read audiobook speech (LibriSpeech dev-clean and "
+       "test-clean, CC BY 4.0), keeping only sentences with no command and no sound-alike (*know*, *write*...). It is "
+       "set to the same loudness over the same unseen noises: 8.6 hours of stream per condition. Every firing is a false alarm."),
+    code("stream.oov_table().round(3)"),
+    code("def caught_oov(arch, suffix, cond, s, budget=10):\n"
+         "    name = f'{arch}-official{suffix}' + ('' if s == 42 else f'-s{s}')\n"
+         "    w = stream.curve(S(name), cond)\n"
+         "    o = stream.curve(json.loads((config.RESULTS / f'oov-{name}.json').read_text()), cond)\n"
+         "    ok = o[o.fa_per_hour <= budget]\n"
+         "    return float(w.loc[w.threshold == ok.threshold.min(), 'hit_rate'].iloc[0]) if len(ok) else 0.0\n"
+         "pd.DataFrame([{'comparison': f'{a}{sa} minus {b}{sb}',\n"
+         "               **{f'{c}: caught, unfamiliar speech <= 10 FA/h (points)':\n"
+         "                  paired([caught_oov(a, sa, c, s) for s in seeds], [caught_oov(b, sb, c, s) for s in seeds]) for c in ['quiet', 'noisy']}}\n"
+         "              for a, sa, b, sb in [('cnn', '-noise', 'gru', '-noise'), ('cnn', '-noise', 'lstm', '-noise'),\n"
+         "                                   ('gru', '-stream', 'gru', '-noise')]])"),
+    md("**Reading:**\n\n- At the threshold that held known words to 10 false alarms an hour, unfamiliar speech triggers "
+       "48-113 an hour in quiet: 5 to 11 times more. The known-word stream badly understated the problem.\n"
+       "- Held to 10 false alarms an hour on unfamiliar speech, the noise-trained GRU catches 75% of commands in quiet and the "
+       "CNN only 59%. **The ranking flips:** the CNN, slightly ahead on known words, is 15-18 points behind the GRU "
+       "here. The recurrent models are better at ignoring words they don't know.\n"
+       "- The *none* class from phase 3 still doesn't help.\n"
+       "- Caveat: LibriSpeech was recorded differently from Speech Commands, so some of this may be the change of "
+       "recording rather than the unfamiliar words alone. A real device faces both."),
+    md("## 9. Where the GRU looks\n\nThe recurrent models end with an *attention* layer: a weight for each of the 101 "
+       "time slices, saying how much it counts toward the answer. Here are four test clips from the noise-trained GRU "
+       "(`python -m kws attention` draws this figure from the test cache)."),
+    code("from IPython.display import Image\nImage(str(config.REPORTS / 'results_attention.png'))"),
+    md("The weight sits on a 0.1-0.2 s stretch inside each word and never on the silence around it. Because the GRU "
+       "reads in both directions, the state at that peak already summarises the whole word, so this shows where the "
+       "model collects its evidence, not the only part it listens to."),
     md("## Caveats\n\n- Sections 1-5 use one run per model (seed 42); section 6 adds seeds 43 and 44. Three seeds is "
        "the minimum for an interval, and the t multiplier is large (4.3).\n- Streaming (section 7): all 35 words were in "
-       "training, so the 'other words' are words the model knows. Everyday speech is mostly unknown words, which "
-       "would likely cause more false alarms. At 1 false alarm per hour, each condition allows only about 7, so "
-       "those numbers are coarse. The models were trained on centred clips (shifted at most 0.1 s); training on "
-       "off-centre windows and an explicit 'not a command' class would be the next step.\n- The held-out pink noise is close in kind "
+       "training, so the 'other words' are words the model knows; section 8 adds unfamiliar speech. At 1 false "
+       "alarm per hour, each condition allows only about 7, so those numbers are coarse.\n- The held-out pink noise is close in kind "
        "to the white noise used in training. The cat and the tap are the tougher test, and they gained too (cat 59% "
        "to 80%, tap 56% to 87% for the GRU).\n- Validation accuracy was still creeping up at epoch 30, so all three small models "
        "might gain a little from a longer schedule.\n- CPU latency is a median over 200 single-clip passes on one "

@@ -13,3 +13,19 @@
 | cnn | clean | 0.620 | 0.855 | 0.957 | 243.537 | 0.246 | 0.501 | 0.818 | 327.573 |
 | cnn | noise | 0.715 | 0.888 | 0.966 | 281.735 | 0.419 | 0.690 | 0.909 | 402.892 |
 | cnn | stream-aware | 0.692 | 0.895 | 0.963 | 264.057 | 0.324 | 0.655 | 0.898 | 429.533 |
+
+## Unfamiliar speech (LibriSpeech sentences without commands)
+
+False alarms per hour on 7.2 h of read speech the models never trained on, and commands caught when the threshold must keep that under 10 an hour.
+
+| model | training | quiet: unfamiliar-speech FA/h at the known-word 10/h setting | quiet: caught with unfamiliar speech held to 10/h | noisy: unfamiliar-speech FA/h at the known-word 10/h setting | noisy: caught with unfamiliar speech held to 10/h |
+|---|---|---|---|---|---|
+| gru | clean | 83.999 | 0.492 | 27.208 | 0.208 |
+| gru | noise | 67.962 | 0.747 | 34.214 | 0.491 |
+| gru | stream-aware | 53.910 | 0.738 | 34.643 | 0.475 |
+| lstm | clean | 47.527 | 0.433 | 16.231 | 0.233 |
+| lstm | noise | 72.010 | 0.723 | 38.769 | 0.463 |
+| lstm | stream-aware | 62.824 | 0.678 | 33.163 | 0.445 |
+| cnn | clean | 96.493 | 0.499 | 70.959 | 0.184 |
+| cnn | noise | 78.744 | 0.593 | 66.327 | 0.315 |
+| cnn | stream-aware | 112.569 | 0.544 | 68.740 | 0.288 |

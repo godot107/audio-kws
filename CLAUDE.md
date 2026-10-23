@@ -35,7 +35,10 @@ python -m kws prepare-waves      # int16 waveform cache of official-train (2.7 G
 python -m kws train gru --noise --seed 43   # noise-augmented, run name gru-official-noise-s43 by convention
 bash scripts/phase2_gpu.sh       # phase 2: noise training x 3 seeds + clean seeds 43/44, ~4.5 h, resumable
 python -m kws stream <run>...    # streaming FA/h test -> results/stream-<run>.json (~1 min/model on GPU; --limit-s N smoke)
-python -m kws stream-report      # results/stream_summary.md (mean of seeds 42/43/44)
+python -m kws stream-report      # results/stream_summary.md (mean of seeds 42/43/44), incl. the unfamiliar-speech table
+python -m kws fetch-librispeech  # dev-clean + test-clean (~700 MB, sha256 from torchaudio) into data/raw/librispeech
+python -m kws stream --oov <run>...   # unfamiliar-speech stream -> results/oov-<run>.json (~1 min/model)
+python -m kws attention          # reports/results_attention.png (GRU attention over 4 test clips, CPU is fine)
 bash scripts/phase3_gpu.sh       # phase 3: --stream training x 3 seeds + eval + stream test, ~3.1 h, resumable
 ```
 
@@ -65,6 +68,9 @@ bash scripts/phase3_gpu.sh       # phase 3: --stream training x 3 seeds + eval +
   1 s window from [1 s silence | clip | 1 s silence]: 70% whole word anywhere, 15% at most 20% of the word (head or
   tail) -> none, 15% noise only -> none. Word extent = 10 ms frames within 30 dB of the clip peak. Noise SNR is set
   from the clip's own speech power. `train.load` reads `n_classes` from config.json. Result: no gain (see TODO).
+- **Unfamiliar speech (`stream.oov_streams`):** LibriSpeech sentences with no word in `OOV_BAN` (commands + know/write/
+  wright/rite), each scaled to the mean power of Speech Commands test clips, same pauses and noise beds; 3,858 sentences,
+  7.2 h speech, 8.6 h stream per condition. Only used as negatives; never for training (dev/test subsets).
 - **`--limit` is a seeded random subset.** The caches are sorted by word, so a prefix would hold 3 words.
 
 ## Environment notes

@@ -17,6 +17,15 @@ URLS = [  # primary, then mirror; size checked after download
 ]
 ARCHIVE_BYTES = 2_428_923_189
 
+# Out-of-vocabulary speech for the streaming test: LibriSpeech read audiobooks (Panayotov et al. 2015, CC BY 4.0).
+# Only used as "things the device should ignore"; sha256 from torchaudio's LIBRISPEECH dataset.
+LIBRI = DATA / "raw" / "librispeech"
+LIBRI_SUBSETS = {
+    "dev-clean": "76f87d090650617fca0cac8f88b9416e0ebf80350acb97b343a85fa903728ab3",
+    "test-clean": "39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23",
+}
+LIBRI_URL = "https://www.openslr.org/resources/12/{}.tar.gz"
+
 # The standard V2-35 task: all 35 words, official speaker-disjoint lists (no silence/unknown).
 WORDS = sorted([
     "backward", "bed", "bird", "cat", "dog", "down", "eight", "five", "follow", "forward", "four",

@@ -167,3 +167,34 @@ def report(split="official"):
     table = head + "\n" + "\n".join(rows)
     print(table)
     return table
+
+
+def attention_figure(run="gru-official-noise", words=("yes", "three", "forward", "learn"), seed=config.SEED):
+    """reports/results_attention.png: log-mel of one test clip per word with the RNN's attention weights over time."""
+    from matplotlib.figure import Figure
+    from . import train as tr
+    model, meta = tr.load(run)
+    df = test_index("official")
+    x, y = features.load_cache("official-test")
+    rng = np.random.default_rng(seed)
+    fig = Figure(figsize=(10, 2.6 * ((len(words) + 1) // 2)))
+    axes = fig.subplots((len(words) + 1) // 2, 2).ravel()
+    for ax, w in zip(axes, words):
+        i = int(rng.choice(np.flatnonzero(y == config.LABEL[w])))
+        xi = torch.from_numpy(np.asarray(x[i:i + 1], dtype=np.float32))
+        att = model.attention(xi)[0].numpy()
+        with torch.no_grad():
+            pred = config.WORDS[int(model(xi).argmax())]
+        t = np.arange(config.N_FRAMES) * config.HOP / config.SR
+        ax.imshow(x[i].astype(np.float32), origin="lower", aspect="auto", cmap="Greys",
+                  extent=[0, t[-1], 0, config.N_MELS])
+        ax2 = ax.twinx()
+        ax2.plot(t, att, color="#d1242f", lw=1.6)
+        ax2.set_ylim(0, att.max() * 1.15); ax2.set_yticks([])
+        ax.set_title(f'"{w}" (model says "{pred}")', loc="left", fontsize=9)
+        ax.set_yticks([]); ax.set_xlabel("seconds", fontsize=8)
+    fig.suptitle(f"{run}: where the attention looks (red) over the spectrogram", fontsize=10)
+    fig.tight_layout()
+    out = config.REPORTS / "results_attention.png"
+    fig.savefig(out, dpi=120)
+    return out
