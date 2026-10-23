@@ -26,9 +26,12 @@
 - [x] Out-of-vocabulary stream (`fetch-librispeech`, `stream --oov`, 2026-10-23): LibriSpeech dev+test-clean sentences without
       commands/sound-alikes, 7.2 h speech. At the known-word 10 FA/h threshold: 48-113 FA/h. Held to 10 FA/h on it, noise-trained
       GRU 75% / LSTM 72% / CNN 59% caught (quiet); CNN -15.4 pts vs GRU (CI -19.8 to -11.0). Ranking flips; RNNs reject better
-- [ ] Hard-negative training: LibriSpeech train-clean words (not dev/test) as a "none" class; confusable pairs
-- [ ] Why does the CNN accept unfamiliar speech more? (recording shift vs unknown words: e.g. score LibriSpeech single words)
-- [ ] Truly streaming GRU (unidirectional, frame by frame) instead of re-running a 1 s window
+- [ ] Phase 5 hard-negative training (`--negatives`, LibriSpeech train-clean-100 pieces as "none"): running
+- [x] Phase 4 held-out words (`scripts/phase4_gpu.sh`, `--holdout`, 2026-10-23, 2.3 h): trained without 10 words, streamed them.
+      Held-out words fire 3.4-5.6 per 100 vs 0.3-0.4 for trained non-commands (~10x), but CNN - GRU caught = +8.2 quiet
+      (CI -9.4 to +25.8), -1.0 noisy (-6.6 to +4.6): CNN's LibriSpeech gap is the recording, not unknown words
+- [ ] Which recording difference? (continuous speech vs mic/room: e.g. LibriSpeech words cut out by forced alignment)
+- [ ] Phase 6 frame-by-frame GRU (`framewise.py`): running
 - [ ] Fine-tune AST from the AudioSet checkpoint ourselves (#64) if the GPU budget allows
 
 ## Write-up

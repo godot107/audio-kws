@@ -197,9 +197,42 @@ cells = [
        "CNN only 59%. **The ranking flips:** the CNN, slightly ahead on known words, is 15-18 points behind the GRU "
        "here. The recurrent models are better at ignoring words they don't know.\n"
        "- The *none* class from phase 3 still doesn't help.\n"
-       "- Caveat: LibriSpeech was recorded differently from Speech Commands, so some of this may be the change of "
-       "recording rather than the unfamiliar words alone. A real device faces both."),
-    md("## 9. Where the GRU looks\n\nThe recurrent models end with an *attention* layer: a weight for each of the 101 "
+       "- Caveat: LibriSpeech differs from Speech Commands in two ways at once, new words and a different recording "
+       "(running sentences, other microphones and rooms). Section 9 separates them."),
+    md("## 9. New words, same recordings\n\nTo tell unknown words apart from the change of recording, each noise model was "
+       "re-trained (3 seeds) without 10 of the 25 non-command words: *bed, bird, dog, forward, house, marvin, seven, six, three, "
+       "two*. Two streams are then built from the test clips: the other 25 words (with the commands), and the 10 held-out "
+       "words alone. Both are recorded the same way, so only familiarity differs. The threshold is the one that keeps the "
+       "first stream within 10 false alarms an hour."),
+    code("from kws import evaluate\n"
+         "test = evaluate.test_index('official')\n"
+         "n_known = int((~test.word.isin(stream.COMMANDS) & ~test.word.isin(data.HOLDOUT_WORDS)).sum())\n"
+         "n_new = int(test.word.isin(data.HOLDOUT_WORDS).sum())\n"
+         "def ho(arch, s, prefix):\n"
+         "    name = f'{arch}-official-ho' + ('' if s == 42 else f'-s{s}')\n"
+         "    return json.loads((config.RESULTS / f'{prefix}-{name}.json').read_text())\n"
+         "def per_word(arch, s, cond):\n"
+         "    k, u = ho(arch, s, 'hoknown'), ho(arch, s, 'hounknown')\n"
+         "    th = str(stream.at_budget(stream.curve(k, cond), 10)['threshold'])\n"
+         "    fa = lambda p: sum(v['by_threshold'][th]['other_word'] for v in p['results'][cond].values())\n"
+         "    return fa(k) / n_known, fa(u) / n_new, stream.caught_within(k, u, cond, 10)\n"
+         "rows = []\n"
+         "for cond in ['quiet', 'noisy']:\n"
+         "    for a in ['gru', 'lstm', 'cnn']:\n"
+         "        r = np.array([per_word(a, s, cond) for s in seeds]).mean(0)\n"
+         "        rows.append({'condition': cond, 'model': a, 'false alarms per 100 trained non-command words': 100 * r[0],\n"
+         "                     'per 100 held-out words': 100 * r[1], 'caught, held-out words <= 10 FA/h': r[2]})\n"
+         "pd.DataFrame(rows).round(3)"),
+    code("pd.DataFrame([{'comparison': f'{a} minus gru',\n"
+         "               **{f'{c}: {lab} (points)': paired([per_word(a, s, c)[i] for s in seeds], [per_word('gru', s, c)[i] for s in seeds])\n"
+         "                  for c in ['quiet', 'noisy'] for i, lab in [(1, 'FA per 100 held-out words'), (2, 'caught')]}}\n"
+         "              for a in ['lstm', 'cnn']])"),
+    md("**Reading:** unknown words are expensive for every model: about ten times as many of them set off a command as "
+       "trained non-command words. But the CNN is no worse than the GRU on them: the intervals for *caught* (−9 to +26 points "
+       "in quiet, −7 to +5 in noise) rule out the 15-18 point gap of section 8. So the CNN's trouble with LibriSpeech comes "
+       "from how that audio sounds, not from the words being new. Which part (running speech, microphones, rooms) these "
+       "tests can't say."),
+    md("## 10. Where the GRU looks\n\nThe recurrent models end with an *attention* layer: a weight for each of the 101 "
        "time slices, saying how much it counts toward the answer. Here are four test clips from the noise-trained GRU "
        "(`python -m kws attention` draws this figure from the test cache)."),
     code("from IPython.display import Image\nImage(str(config.REPORTS / 'results_attention.png'))"),
@@ -208,7 +241,7 @@ cells = [
        "model collects its evidence, not the only part it listens to."),
     md("## Caveats\n\n- Sections 1-5 use one run per model (seed 42); section 6 adds seeds 43 and 44. Three seeds is "
        "the minimum for an interval, and the t multiplier is large (4.3).\n- Streaming (section 7): all 35 words were in "
-       "training, so the 'other words' are words the model knows; section 8 adds unfamiliar speech. At 1 false "
+       "training, so the 'other words' are words the model knows; section 8 adds unfamiliar speech and section 9 unknown words. At 1 false "
        "alarm per hour, each condition allows only about 7, so those numbers are coarse.\n- The held-out pink noise is close in kind "
        "to the white noise used in training. The cat and the tap are the tougher test, and they gained too (cat 59% "
        "to 80%, tap 56% to 87% for the GRU).\n- Validation accuracy was still creeping up at epoch 30, so all three small models "

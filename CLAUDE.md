@@ -19,7 +19,7 @@ Downloaded at runtime (2.4 GB) into `data/` (gitignored); never committed.
 
 ```bash
 source .venv/bin/activate        # own venv: torch/torchaudio cu130 + requirements.txt, pip install -e .
-pytest -q                        # 19 tests, ~3 s
+pytest -q                        # 20 tests, ~3 s
 python -m kws fetch              # 2.4 GB download + safe extract (tarfile filter="data")
 python -m kws prepare            # index.csv + float16 log-mel caches for official and leaky splits (~1.5 min)
 python -m kws baseline           # logistic regression, ~10 s
@@ -40,6 +40,14 @@ python -m kws fetch-librispeech  # dev-clean + test-clean (~700 MB, sha256 from 
 python -m kws stream --oov <run>...   # unfamiliar-speech stream -> results/oov-<run>.json (~1 min/model)
 python -m kws attention          # reports/results_attention.png (GRU attention over 4 test clips, CPU is fine)
 bash scripts/phase3_gpu.sh       # phase 3: --stream training x 3 seeds + eval + stream test, ~3.1 h, resumable
+python -m kws train gru --holdout --seed 43   # phase 4: 10 words (data.HOLDOUT_WORDS) never trained on -> gru-official-ho-s43
+python -m kws stream --kind known-ho|unknown-ho <run>...   # -> results/hoknown-<run>.json / hounknown-<run>.json
+bash scripts/phase4_gpu.sh       # phase 4: 3 archs x 3 seeds + eval + both held-out streams, ~2.3 h
+python -m kws fetch-librispeech --train   # train-clean-100 (6.3 GB) for training negatives
+python -m kws prepare-negatives  # 120k 1 s LibriSpeech pieces -> data/features/libri-neg-wave.npy (int16, 3.8 GB)
+python -m kws train gru --negatives       # phase 5: noise + "none" from LibriSpeech pieces -> gru-official-neg
+python -m kws framegru train|stream --run framegru-official [--kind oov]  # phase 6: frame-by-frame causal GRU
+bash scripts/phase5_6_gpu.sh     # phases 5-6 + re-evals of the 10 "none"-class models, ~6.5 h
 ```
 
 ## Key decisions
@@ -71,6 +79,18 @@ bash scripts/phase3_gpu.sh       # phase 3: --stream training x 3 seeds + eval +
 - **Unfamiliar speech (`stream.oov_streams`):** LibriSpeech sentences with no word in `OOV_BAN` (commands + know/write/
   wright/rite), each scaled to the mean power of Speech Commands test clips, same pauses and noise beds; 3,858 sentences,
   7.2 h speech, 8.6 h stream per condition. Only used as negatives; never for training (dev/test subsets).
+- **Held-out words (`--holdout`, implies `--noise`):** trains on the 25 words minus `data.HOLDOUT_WORDS` (bed, bird, dog,
+  forward, house, marvin, seven, six, three, two); labels are remapped into `hp.vocab`, and evaluate maps outputs back
+  to global labels and tests on known words only. Macro F1 is over the classes present; per-word recall comes from
+  `correct` (sklearn's confusion matrix drops "none" = -1 predictions). Result 2026-10-23: held-out words fire ~10x
+  more than trained non-command words for every model, but the CNN is no worse than the GRU there, so its LibriSpeech
+  gap is the recording, not unknown words.
+- **LibriSpeech negatives (`--negatives`):** `neg_p` 0.25 of training clips are swapped for a train-clean-100 piece
+  scaled to that clip's power, labelled none. `oov_utterances` reads only `config.LIBRI_SUBSETS` (dev/test-clean) so
+  the training subset can never leak into the unfamiliar-speech test.
+- **FrameGRU (`framewise.py`):** unidirectional 2x160 GRU, 257k params, one posterior per 10 ms frame. Trained on 2 s
+  sequences; target = the word for 0.25 s after it ends, else none. Streams are processed in 120 s segments with 2 s
+  warm-up; every 10th frame's posterior is scored with the same `detect` (`t0 = HOP_S`).
 - **`--limit` is a seeded random subset.** The caches are sorted by word, so a prefix would hold 3 words.
 
 ## Environment notes

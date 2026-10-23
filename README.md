@@ -123,8 +123,22 @@ said is a false alarm.
     never on the silence around it (four example clips). Because the GRU reads in both directions, the state at that peak already
     carries the whole word, so this shows where it summarises rather than all it hears.
 
-Limits: LibriSpeech is read speech recorded differently from Speech Commands, so part of its effect may be the
-change of recording, not only the unfamiliar words (a real device faces both). The "caught" numbers in 13 budget
+15. **The CNN's problem is the different recording, not the unknown words (phase 4).** To separate the two, I
+    re-trained each noise model (3 seeds) without 10 of the 25 non-command words: *bed, bird, dog, forward, house,
+    marvin, seven, six, three, two*. Clip accuracy stayed at 96.3–97.2%. Then I streamed those 10 words, which
+    were recorded exactly like the rest.
+    - Unknown words are expensive for every model. At the setting that gives 10 false alarms an hour on known
+      words, **3.4–5.6 in every 100** held-out words set off a command in quiet. For the non-command words the
+      models trained on, it is 0.3–0.4 in 100, about ten times fewer.
+    - The CNN is no worse than the GRU here. In quiet it fires on 3.4 in 100 held-out words against the GRU's 4.0
+      (difference −0.6, 95% interval −2.6 to +1.4). With held-out words held to 10 false alarms an hour, it
+      catches 75% of commands against 67% (+8.2, −9.4 to +25.8) in quiet, and 52% against 53% (−1.0, −6.6 to
+      +4.6) in noise. Both intervals rule out the 11–24 point gap in finding 13.
+    - So the CNN's weakness on LibriSpeech comes from something else about that audio: whole sentences with the
+      words running together, recorded on other microphones in other rooms. These tests can't say which.
+
+Limits: phase 4 rules out unknown words as the cause of the CNN's LibriSpeech gap, but not which difference in the
+recordings causes it. The "caught" numbers in 13 budget
 only the unfamiliar-speech false alarms; a device would also have the known-word ones. At 1 false alarm per hour
 each condition allows only about 7, so those numbers are coarse.
 

@@ -200,8 +200,20 @@ quiet (95% interval 11 to 20 points) and 18 behind in noise. It is quicker to mi
 commands. The recurrent models, reading the sound in order, turn out to be better at saying "that wasn't one of
 mine". The "none" answer from section 6 still didn't help.
 
-One caveat: the audiobooks were recorded differently from the Speech Commands clips, so part of this may be the
-change of microphone and room rather than the unfamiliar words alone. A real device faces both.
+Or is it? The audiobooks differ from Speech Commands in two ways at once. The words are new, and so is the
+recording: whole sentences with the words running together, read into other microphones in other rooms. To pull
+these apart, I re-trained every model without 10 of its 25 non-command words (*bed, bird, dog, forward, house,
+marvin, seven, six, three, two*). Then I played it those 10 words, recorded exactly like the rest.
+
+New words are expensive for every model. At the 10-an-hour setting, 3 to 6 in every 100 held-out words set off a
+command, about ten times as many as for the non-command words the models had trained on. But this time **the CNN
+was no worse than the GRU**: 3.4 false alarms per 100 new words against the GRU's 4.0, and with new words held
+to 10 false alarms an hour it caught 75% of commands against 67% in quiet and 52% against 53% in noise.
+The intervals are wide, but they rule out a gap anywhere near the 15 to 18 points of the audiobook test.
+
+So the CNN isn't bad at unknown words as such. It is thrown by something about how the audiobook speech sounds.
+These tests can't say which part (the running speech, the microphones, the rooms), and a real device faces all
+of them.
 
 As a last look inside, here is where the GRU's attention goes. The attention layer gives each tenth of a second
 a weight for how much it counts toward the answer:

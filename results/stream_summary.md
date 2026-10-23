@@ -18,7 +18,7 @@
 
 False alarms per hour on 7.2 h of read speech the models never trained on, and commands caught when the threshold must keep that under 10 an hour.
 
-| model | training | quiet: unfamiliar-speech FA/h at the known-word 10/h setting | quiet: caught with unfamiliar speech held to 10/h | noisy: unfamiliar-speech FA/h at the known-word 10/h setting | noisy: caught with unfamiliar speech held to 10/h |
+| model | training | quiet: unfamiliar FA/h at the known-word 10/h setting | quiet: caught with unfamiliar held to 10/h | noisy: unfamiliar FA/h at the known-word 10/h setting | noisy: caught with unfamiliar held to 10/h |
 |---|---|---|---|---|---|
 | gru | clean | 83.999 | 0.492 | 27.208 | 0.208 |
 | gru | noise | 67.962 | 0.747 | 34.214 | 0.491 |
@@ -29,3 +29,13 @@ False alarms per hour on 7.2 h of read speech the models never trained on, and c
 | cnn | clean | 96.493 | 0.499 | 70.959 | 0.184 |
 | cnn | noise | 78.744 | 0.593 | 66.327 | 0.315 |
 | cnn | stream-aware | 112.569 | 0.544 | 68.740 | 0.288 |
+
+## Held-out words (same recordings, words never trained on)
+
+Models trained without bed, bird, dog, forward, house, marvin, seven, six, three, two. Known-word stream = test clips of the other 25 words; unfamiliar = test clips of the 10 held-out words.
+
+| model | training | quiet: unfamiliar FA/h at the known-word 10/h setting | quiet: caught with unfamiliar held to 10/h | noisy: unfamiliar FA/h at the known-word 10/h setting | noisy: caught with unfamiliar held to 10/h |
+|---|---|---|---|---|---|
+| gru | noise, 10 words held out | 65.013 | 0.673 | 29.130 | 0.525 |
+| lstm | noise, 10 words held out | 89.706 | 0.483 | 38.583 | 0.445 |
+| cnn | noise, 10 words held out | 54.595 | 0.754 | 35.882 | 0.515 |
