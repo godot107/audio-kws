@@ -27,6 +27,10 @@ def main():
     e.add_argument("--no-ablations", action="store_true")
     a = sub.add_parser("ast", help="score the published AST checkpoint (official split)")
     a.add_argument("--limit", type=int)
+    st = sub.add_parser("stream", help="false alarms per hour on continuous test-speaker streams")
+    st.add_argument("runs", nargs="+")
+    st.add_argument("--limit-s", type=float, help="score only the first N seconds of each stream (smoke test)")
+    sub.add_parser("stream-report", help="results/stream_summary.md from results/stream-*.json")
     r = sub.add_parser("report")
     r.add_argument("--split", default="official", choices=["official", "leaky"])
     args = ap.parse_args()
@@ -67,6 +71,12 @@ def main():
     elif args.cmd == "ast":
         from .ast_ref import run
         run(args.limit)
+    elif args.cmd == "stream":
+        from .stream import run
+        run(args.runs, args.limit_s)
+    elif args.cmd == "stream-report":
+        from .stream import report as stream_report
+        print(stream_report())
     elif args.cmd == "report":
         from .evaluate import report
         report(args.split)

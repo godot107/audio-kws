@@ -97,3 +97,25 @@ def test_logmel_torch_matches_cached_front_end():
 def test_training_noises_are_disjoint_from_heldout():
     assert not set(data.TRAIN_NOISES) & set(data.HELDOUT_NOISES)
     assert len(data.TRAIN_NOISES) == len(data.HELDOUT_NOISES) == 3
+
+
+def test_stream_detect_and_score():
+    from kws import stream
+    cmd_idx = np.array([config.LABEL[c] for c in stream.COMMANDS])
+    yes, bed = config.LABEL["yes"], config.LABEL["bed"]
+    post = np.full((60, len(config.WORDS)), 0.0)
+    post[:, bed] = 1.0
+    post[10:14] = 0; post[10:14, yes] = 1.0          # windows ending 2.0-2.3 s: "yes"
+    post[40:42] = 0; post[40:42, yes] = 1.0          # windows ending 5.0-5.1 s: a false "yes" during "bed"
+    dets = stream.detect(stream.smooth(post, k=1), 0.9, cmd_idx)
+    assert [round(t, 1) for t, _ in dets] == [2.0, 5.0]       # refractory swallows 2.1-2.3
+    ev = pd.DataFrame({"word": ["yes", "bed"], "start": [1.5, 4.5], "end": [2.5, 5.5]})
+    s = stream.score(dets, ev)
+    assert (s["commands"], s["hits"], s["other_word"], s["pause"], s["wrong_command"]) == (1, 1, 1, 0, 0)
+    assert stream.score([(9.0, yes)], ev)["pause"] == 1
+
+
+def test_stream_smooth_is_causal_mean():
+    from kws import stream
+    x = np.arange(5, dtype=float)[:, None]
+    assert stream.smooth(x, k=3)[:, 0].tolist() == [0, 0.5, 1, 2, 3]

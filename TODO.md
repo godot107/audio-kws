@@ -17,7 +17,11 @@
 ## Phase 2: findings worth a second experiment
 - [x] Noise training (3 files train, 3 held out; `scripts/phase2_gpu.sh`, 2026-10-23): 0 dB held-out GRU 0.63 -> 0.86,
       LSTM 0.57 -> 0.86, CNN 0.78 -> 0.88; clean cost 0.3-0.9 points
-- [ ] Streaming: run the GRU frame by frame (unidirectional) on a 10 s recording; false alarms per hour
+- [x] Streaming (`python -m kws stream`, 2026-10-23, ~15 min for 18 models): sliding 1 s window, 10 commands, ~6.8 h per
+      condition. At <=10 FA/h: noise-trained ~89% caught quiet, 66-69% noisy; clean-trained CNN beats GRU by 5.5/14.6 pts,
+      gap gone after noise training. FAs come from other words, not the noise
+- [ ] Streaming follow-up: train on off-centre windows + a "not a command" class; out-of-vocabulary speech (e.g. LibriSpeech)
+- [ ] Truly streaming GRU (unidirectional, frame by frame) instead of re-running a 1 s window
 - [ ] Fine-tune AST from the AudioSet checkpoint ourselves (#64) if the GPU budget allows
 
 ## Write-up

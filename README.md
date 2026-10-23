@@ -64,6 +64,45 @@ tap are the stronger test, and they improved too. CPU latency is one thread, med
 was 3 times slower than the larger LSTM in repeated measurements, which points at PyTorch's CPU kernels
 rather than the architecture.
 
+### Always listening: false alarms per hour
+
+A device doesn't get one neatly centred word at a time; it hears a continuous stream. So every test clip was
+laid end to end with short pauses over one of the unseen noises, about 6.8 hours per condition. A
+one-second window slides along every tenth of a second. Ten words are commands (yes, no, up, down, left,
+right, on, off, stop, go), and the other 25 should be ignored. Any firing that doesn't name the command being
+said is a false alarm.
+
+| Model | Quiet (speech 20 dB above noise): caught at ≤ 10 false alarms/hour | Noisy (5 dB): same |
+|---|---|---|
+| GRU, clean-trained | 80.0% | 35.5% |
+| LSTM, clean-trained | 75.8% | 31.5% |
+| CNN, clean-trained | 85.5% | 50.1% |
+| GRU, noise-trained | **89.6%** | 66.3% |
+| LSTM, noise-trained | **89.8%** | 65.8% |
+| CNN, noise-trained | 88.8% | **69.0%** |
+
+(Means of three seeds. Full table, including 1 false alarm/hour: `results/stream_summary.md`.)
+
+![Commands caught against false alarms per hour](reports/results_streaming.png)
+
+8. **97% on clips is not 97% on a stream.** At the loosest setting the models still miss 3–5% of commands
+   in quiet, and fire falsely 240–580 times an hour. Held to 10 false alarms an hour, the best catch about
+   89% in quiet and 66–69% in noise. Held to 1 an hour, 64–72% in quiet.
+9. **The false alarms come from other words, not from the noise.** At usable settings almost none happen
+   during the pauses. They happen while someone says a different word, often when the window catches
+   only part of it.
+10. **Streaming is where the CNN's lead was hiding.** Trained on clean audio, the CNN catches 5.5 points more
+    than the GRU in quiet (95% interval 4.4–6.7) and 14.6 more in noise (11.1–18.1). That is much more than
+    its 0.4-point lead on clips. After noise training the gap disappears: −0.8 points in quiet (−3.3 to +1.7)
+    and +2.7 in noise (−6.6 to +11.9). With noise training, an RNN is enough here too.
+11. **Noise training matters even more for streaming.** In noise at 10 false alarms an hour it adds 31 points
+    for the GRU, 34 for the LSTM and 19 for the CNN.
+
+Limits: all 35 words were in training, so the "other words" are words the model knows. Everyday speech is
+mostly words it doesn't, which would likely cause more false alarms. At 1 false alarm per hour each condition
+allows only about 7, so those numbers are coarse. The models were trained on centred clips. Training on
+off-centre windows with an explicit "not a command" class is the obvious next step.
+
 ## Method
 
 - **Data:** Speech Commands v0.02, 105,835 clips, 2,618 speakers, CC BY 4.0. Downloaded at runtime; never committed.
@@ -72,12 +111,13 @@ rather than the architecture.
 - **Input:** 40-band log-mel, 10 ms hop, 101 frames; identical for every model we train.
 - **Models:** bidirectional GRU/LSTM with attention pooling; a 3-block CNN; logistic regression baseline.
 - **Evaluation:** accuracy with a speaker-level bootstrap 90% CI, macro F1, per-word recall, confusions,
-  frame-shuffle ablation, a noise sweep (6 recordings x 20/10/5/0 dB, none seen in training), CPU latency.
+  frame-shuffle ablation, a noise sweep (6 recordings x 20/10/5/0 dB, none seen in training), CPU latency,
+  and a streaming test (commands caught vs false alarms per hour on continuous test-speaker audio).
 - **Weights:** safetensors + JSON config. No pickle anywhere.
 
 ## Run
 
-See `CLAUDE.md`. `pytest -q` runs 12 unit tests in about 3 seconds.
+See `CLAUDE.md`. `pytest -q` runs 17 unit tests in about 3 seconds.
 
 ## Data and license
 

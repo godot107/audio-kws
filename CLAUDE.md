@@ -19,7 +19,7 @@ Downloaded at runtime (2.4 GB) into `data/` (gitignored); never committed.
 
 ```bash
 source .venv/bin/activate        # own venv: torch/torchaudio cu130 + requirements.txt, pip install -e .
-pytest -q                        # 12 tests, ~3 s
+pytest -q                        # 17 tests, ~3 s
 python -m kws fetch              # 2.4 GB download + safe extract (tarfile filter="data")
 python -m kws prepare            # index.csv + float16 log-mel caches for official and leaky splits (~1.5 min)
 python -m kws baseline           # logistic regression, ~10 s
@@ -34,6 +34,8 @@ bash scripts/train_all_gpu.sh    # all of phase 1 on the GPU, ~1.5 h
 python -m kws prepare-waves      # int16 waveform cache of official-train (2.7 GB), needed by --noise
 python -m kws train gru --noise --seed 43   # noise-augmented, run name gru-official-noise-s43 by convention
 bash scripts/phase2_gpu.sh       # phase 2: noise training x 3 seeds + clean seeds 43/44, ~4.5 h, resumable
+python -m kws stream <run>...    # streaming FA/h test -> results/stream-<run>.json (~1 min/model on GPU; --limit-s N smoke)
+python -m kws stream-report      # results/stream_summary.md (mean of seeds 42/43/44)
 ```
 
 ## Key decisions
@@ -53,6 +55,11 @@ bash scripts/phase2_gpu.sh       # phase 2: noise training x 3 seeds + clean see
 - **Noise training uses only `data.TRAIN_NOISES`** (dishes, exercise bike, white noise), mixed in the waveform
   domain at 0-20 dB for 80% of clips, then log-mel on the GPU. `HELDOUT_NOISES` (cat, tap, pink) are test-only.
 - **Seeds:** default 42 reproduces phase 1 exactly; seed comparisons are paired by seed, t(0.975, 2) = 4.303.
+- **Streaming test (`stream.py`):** all test clips, shuffled into 3 streams (one per held-out noise), 0.5-2 s pauses,
+  at 20 and 5 dB (same layout, only the bed changes). Window 1 s every 0.1 s; log-mel computed over the whole stream
+  then sliced (edge frames see real audio). Smoothed over 3 windows, 1 s refractory. Hit = right command while said
+  or up to 1 s after; everything else is a false alarm (other_word / pause / wrong_command). Thresholds 0.2-0.9999.
+  The CNN batch of 1024 windows needs ~1.2 GB GPU memory; it hit a recoverable OOM warning with other apps loaded.
 - **`--limit` is a seeded random subset.** The caches are sorted by word, so a prefix would hold 3 words.
 
 ## Environment notes
