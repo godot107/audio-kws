@@ -108,7 +108,8 @@ The GRU and LSTM can't be told apart.
 ## 5. The test that matters: listening all the time
 
 Everything so far hands the model one tidy clip, with the word roughly in the middle. A device doesn't get
-that. It hears a continuous stream and has to decide *when* a word was said.
+that. It hears a continuous stream and has to decide *when* a word was said. The dataset's own paper made
+this point and ran a ten-minute streaming check. Leaderboards kept the one-clip number anyway.
 
 So I built that. Every test clip was laid end to end, with half-second to two-second pauses, over one of the
 three unseen noises: about 6.8 hours of audio per condition, at two noise levels. A one-second window slides
