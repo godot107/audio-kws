@@ -40,6 +40,20 @@ False alarms per hour on 7.2 h of read speech the models never trained on, and c
 | framegru | v1: one word per 2 s sequence | 0.000 | 0.180 | 0.039 | 0.039 |
 | framegru | v2: 3 items per 6 s sequence | 0.467 | 0.857 | 0.662 | 0.677 |
 
+## Meetings (AMI conversation, headset mix)
+
+False alarms per hour on 5.9 h of meeting speech (16 AMI test meetings) with every command, sound-alike and cut-off word removed, and commands caught when the threshold must keep that under 10 an hour.
+
+| model | training | quiet: unfamiliar FA/h at the known-word 10/h setting | quiet: caught with unfamiliar held to 10/h | noisy: unfamiliar FA/h at the known-word 10/h setting | noisy: caught with unfamiliar held to 10/h |
+|---|---|---|---|---|---|
+| gru | noise | 117.870 | 0.539 | 52.907 | 0.328 |
+| gru | noise + LibriSpeech negatives | 41.454 | 0.625 | 15.348 | 0.513 |
+| lstm | noise | 120.977 | 0.534 | 54.901 | 0.297 |
+| lstm | noise + LibriSpeech negatives | 39.877 | 0.659 | 20.820 | 0.438 |
+| cnn | noise | 107.855 | 0.547 | 78.410 | 0.296 |
+| cnn | noise + LibriSpeech negatives | 30.604 | 0.775 | 29.630 | 0.484 |
+| framegru | v2: 3 items per 6 s sequence | 9.691 | 0.405 | 5.193 | 0.190 |
+
 ## Held-out words (same recordings, words never trained on)
 
 Models trained without bed, bird, dog, forward, house, marvin, seven, six, three, two. Known-word stream = test clips of the other 25 words; unfamiliar = test clips of the 10 held-out words.

@@ -255,7 +255,33 @@ cells = [
        "the recurrent models. Phase 3's *none* (half-words, noise) didn't help because it targeted the wrong mistakes; "
        "this one targets the mistakes the models actually make. Caveat: training pieces and test are both LibriSpeech, so "
        "part of the gain may be learning what audiobooks sound like."),
-    md("## 11. A GRU that listens frame by frame\n\nPhase 6: a one-directional GRU (257k parameters) that carries its "
+    md("## 11. Real conversation\n\nPhase 7 repeats the unfamiliar-speech test with 5.9 h of meetings: the 16 test meetings of the "
+       "AMI corpus (CC BY 4.0), headset mix, all speakers, with every command, sound-alike and cut-off word removed "
+       "(0.5 s margin). Crosstalk, laughter and *yeah* stay in. Same layout, loudness and noise beds as section 8."),
+    code("def caught_x(arch, suffix, cond, s, other, budget=10):\n"
+         "    name = f'{arch}-official{suffix}' + ('' if s == 42 else f'-s{s}')\n"
+         "    return stream.caught_within(S(name), json.loads((config.RESULTS / f'{other}-{name}.json').read_text()), cond, budget)\n"
+         "rows = []\n"
+         "for a in ['gru', 'lstm', 'cnn']:\n"
+         "    for sfx in ['-noise', '-neg']:\n"
+         "        rows.append({'model': a, 'training': sfx, **{f'{c}: caught, {o} <= 10 FA/h': np.mean([caught_x(a, sfx, c, s, o) for s in seeds])\n"
+         "                                                     for c in ['quiet', 'noisy'] for o in ['oov', 'ami']}})\n"
+         "pd.DataFrame(rows).round(3).rename(columns=lambda c: c.replace('oov', 'audiobooks').replace('ami', 'meetings'))"),
+    code("pd.DataFrame([{'comparison': lab, **{f'{c} (points)': paired([caught_x(a, sa, c, s, 'ami') for s in seeds],\n"
+         "                                                             [caught_x(b, sb, c, s, 'ami') for s in seeds]) for c in ['quiet', 'noisy']}}\n"
+         "              for lab, a, sa, b, sb in [('gru: -neg minus -noise', 'gru', '-neg', 'gru', '-noise'),\n"
+         "                                        ('lstm: -neg minus -noise', 'lstm', '-neg', 'lstm', '-noise'),\n"
+         "                                        ('cnn: -neg minus -noise', 'cnn', '-neg', 'cnn', '-noise'),\n"
+         "                                        ('-noise: cnn minus gru', 'cnn', '-noise', 'gru', '-noise'),\n"
+         "                                        ('-neg: cnn minus gru', 'cnn', '-neg', 'gru', '-neg')]])"),
+    md("**Reading:**\n\n- Meetings are harder than audiobooks: at the known-word 10/h setting they trigger 108-121 false alarms an "
+       "hour in quiet (audiobooks 68-79).\n- The LibriSpeech *none* training still helps, but about half as much as on audiobooks "
+       "(+9 to +23 points in quiet, +14 to +19 in noise), and meetings still trigger 31-42 false alarms an hour at the known-word "
+       "setting (audiobooks: 3-5). Part of section 10's gain was learning what audiobooks sound like.\n"
+       "- The ranking flip of section 8 doesn't hold: noise-trained CNN and GRU tie on meetings, and after the *none* training "
+       "the CNN is ahead in quiet (wide interval).\n- The GRU's intervals are wide because meetings push the threshold to "
+       "0.93-0.97, where one step of the shared threshold grid moves its result by up to 20 points (runs: 48-70%)."),
+    md("## 12. A GRU that listens frame by frame\n\nPhase 6: a one-directional GRU (257k parameters) that carries its "
        "memory forward and answers after every 10 ms frame, instead of re-reading a full second every 0.1 s. That is roughly "
        "17 times less arithmetic per decision (about 2.6 M multiply-adds against 44 M). Same noise and LibriSpeech training "
        "as phase 5, scored with the same detector. v1 trained on 2 s snippets with one word; v2 on 6 s snippets of 3 items "
@@ -281,7 +307,7 @@ cells = [
        "hold it back.\n"
        "- Without the 0.3 s smoothing (which blurs its 0.25 s answers) it reaches 55% and 28%. That check was tuned on the "
        "test streams, so it is only a sensitivity check, and the conclusion stands: the cheap version costs a lot of accuracy here."),
-    md("## 12. Where the GRU looks\n\nThe recurrent models end with an *attention* layer: a weight for each of the 101 "
+    md("## 13. Where the GRU looks\n\nThe recurrent models end with an *attention* layer: a weight for each of the 101 "
        "time slices, saying how much it counts toward the answer. Here are four test clips from the noise-trained GRU "
        "(`python -m kws attention` draws this figure from the test cache)."),
     code("from IPython.display import Image\nImage(str(config.REPORTS / 'results_attention.png'))"),
@@ -290,7 +316,7 @@ cells = [
        "model collects its evidence, not the only part it listens to."),
     md("## Caveats\n\n- Sections 1-5 use one run per model (seed 42); section 6 adds seeds 43 and 44. Three seeds is "
        "the minimum for an interval, and the t multiplier is large (4.3).\n- Streaming (section 7): all 35 words were in "
-       "training, so the 'other words' are words the model knows; section 8 adds unfamiliar speech and section 9 unknown words. At 1 false "
+       "training, so the 'other words' are words the model knows; section 8 adds unfamiliar speech, section 9 unknown words and section 11 conversation. At 1 false "
        "alarm per hour, each condition allows only about 7, so those numbers are coarse.\n- The held-out pink noise is close in kind "
        "to the white noise used in training. The cat and the tap are the tougher test, and they gained too (cat 59% "
        "to 80%, tap 56% to 87% for the GRU).\n- Validation accuracy was still creeping up at epoch 30, so all three small models "

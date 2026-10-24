@@ -74,7 +74,7 @@ bash scripts/phase7_gpu.sh       # phase 7: meeting stream (--kind meetings -> r
   at 20 and 5 dB (same layout, only the bed changes). Window 1 s every 0.1 s; log-mel computed over the whole stream
   then sliced (edge frames see real audio). Smoothed over 3 windows, 1 s refractory. Hit = right command while said
   or up to 1 s after; everything else is a false alarm (other_word / pause / wrong_command). Thresholds 0.2-0.9999.
-  The CNN batch of 1024 windows needs ~1.2 GB GPU memory; it hit a recoverable OOM warning with other apps loaded.
+  Batch 256 windows (1024 crashed the CNN on the AMI stream with ~2 GB held by other apps, 2026-10-24).
 - **Stream-aware training (`--stream`, implies `--noise`):** 36 classes (`config.NONE` = 35). Each clip is cut into a
   1 s window from [1 s silence | clip | 1 s silence]: 70% whole word anywhere, 15% at most 20% of the word (head or
   tail) -> none, 15% noise only -> none. Word extent = 10 ms frames within 30 dB of the clip peak. Noise SNR is set

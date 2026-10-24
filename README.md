@@ -106,7 +106,7 @@ said is a false alarm.
     points on clips. It fixed partial words and noise, which weren't the problem. The false alarms that remain are
     similar-sounding words, and "none" doesn't teach the model to tell "left" from "learn".
 
-13. **Unfamiliar speech is the real test, and there the recurrent models win.** I added 7.2 hours of read
+13. **Unfamiliar speech is the real test, and on audiobooks the recurrent models win** (but not on conversation: see 18). I added 7.2 hours of read
     audiobook speech (LibriSpeech) with every sentence containing a command or a sound-alike removed, at the same
     loudness over the same noises (8.6 hours of stream per condition). Every firing there is a false alarm.
     - At the setting that gave 10 false alarms an hour on known words, unfamiliar speech triggers **48–113 an
@@ -177,8 +177,27 @@ said is a false alarm.
     - Dropping the 0.3 s smoothing, which blurs its short answers, lifts it to 55% and 28%. That's still far
       behind. (This check was tuned on the test streams, so it is only a sensitivity check.)
 
+18. **Real conversation is harder, and both earlier wins shrink there (phase 7).** I repeated the unfamiliar-speech
+    test with 5.9 hours of real meetings (the 16 test meetings of the AMI corpus, headset microphones). Every
+    command, sound-alike and cut-off word was removed; crosstalk, laughter and "yeah" stay in.
+    - Meetings trigger more false alarms than audiobooks: 108–121 an hour in quiet at the setting that gives 10 on
+      known words (audiobooks: 68–79).
+    - The LibriSpeech "ignore speech" training still helps, but about half as much. With meetings held to 10 false
+      alarms an hour, it lifts commands caught from 54% to 63% (GRU), 53% to 66% (LSTM) and 55% to 78% (CNN) in quiet,
+      and by 14–19 points in noise (GRU +18.5, 95% interval +8.5 to +28.4). At the known-word setting, meetings
+      still trigger 31–42 false alarms an hour, against 3–5 for audiobooks. Part of the audiobook gain was the
+      models learning what audiobooks sound like.
+    - The recurrent models' edge doesn't carry over. With noise training, the CNN and GRU tie on meetings (CNN −
+      GRU +0.8 points in quiet, interval −15.3 to +16.9; −3.2 in noise, −8.3 to +2.0). After the "ignore speech"
+      training, the CNN catches 78% against the GRU's 63% in quiet, with a wide interval (+15.0, −13.2 to +43.1).
+      Finding 13's ranking flip is specific to audiobooks.
+    - The frame-by-frame GRU catches 41% in quiet and 19% in noise; still behind.
+    - Measurement note: meetings push the threshold to 0.93–0.97, where one step of the shared threshold grid moves
+      the GRU's result by up to 20 points. That is why its three runs disagree (48–70%); the CNN's agree (76–81%).
+
 Limits: phase 4 rules out unknown words as the cause of the CNN's LibriSpeech gap, but not which difference in the
-recordings causes it. The "caught" numbers in 13 budget
+recordings causes it. Phase 7 covers one kind of conversation (meetings with headset microphones); a TV or far-field
+room audio could differ again. The "caught" numbers in 13 budget
 only the unfamiliar-speech false alarms; a device would also have the known-word ones. At 1 false alarm per hour
 each condition allows only about 7, so those numbers are coarse.
 
@@ -201,7 +220,9 @@ See `CLAUDE.md`. `pytest -q` runs 19 unit tests in about 3 seconds.
 
 ## Data and license
 
-LibriSpeech (Panayotov et al. 2015, dev-clean + test-clean, CC BY 4.0) is used only as unfamiliar speech in the
-streaming test; downloaded at runtime, sha256-checked, never committed.
+LibriSpeech (Panayotov et al. 2015, CC BY 4.0) is used only as speech the models should ignore: dev-clean and
+test-clean in the streaming test, train-clean-100 for the phase 5 training pieces. The AMI Meeting Corpus (Carletta
+et al. 2005, CC BY 4.0; 16 test meetings, headset mix) is used only in the phase 7 conversation test. Both are
+downloaded at runtime, sha256-checked and never committed.
 
 Pete Warden, *Speech Commands: A Dataset for Limited-Vocabulary Speech Recognition*, 2018, CC BY 4.0.

@@ -29,7 +29,11 @@
 - [x] Phase 5 hard negatives (`--negatives`, LibriSpeech train-clean-100 1 s pieces as "none", 2026-10-23): unfamiliar speech
       held to 10 FA/h, caught GRU 75->92%, LSTM 72->91%, CNN 59->90% quiet; 49/46/32 -> 76/72/70% noisy (+17 to +38 pts).
       Cost: clip -0.4 to -0.6, known-word stream noisy -5.6/-5.9 (RNNs). Caveat: train negatives and test both LibriSpeech
-- [ ] Test negatives on non-audiobook speech (conversation, TV/podcast) to check the gain isn't "audiobook-ness"
+- [x] Phase 7 conversation test (`fetch-ami`, `--kind meetings`, `scripts/phase7_gpu.sh`, 2026-10-24): AMI 16 test meetings,
+      5.9 h speech. Meetings trigger 108-121 FA/h (audiobooks 68-79); LibriSpeech negatives help about half as much
+      (caught 54->63 GRU, 53->66 LSTM, 55->78 CNN quiet; 31-42 FA/h left vs 3-5). CNN ties GRU on meetings: the RNN edge was audiobook-specific
+- [ ] Finer threshold grid near 0.9-0.99 (one grid step moves the GRU by up to 20 pts on meetings); rescoring only
+- [ ] Negatives from varied speech (AMI train meetings, podcasts) instead of audiobooks only
 - [x] Phase 4 held-out words (`scripts/phase4_gpu.sh`, `--holdout`, 2026-10-23, 2.3 h): trained without 10 words, streamed them.
       Held-out words fire 3.4-5.6 per 100 vs 0.3-0.4 for trained non-commands (~10x), but CNN - GRU caught = +8.2 quiet
       (CI -9.4 to +25.8), -1.0 noisy (-6.6 to +4.6): CNN's LibriSpeech gap is the recording, not unknown words

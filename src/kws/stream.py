@@ -67,7 +67,7 @@ def mix(speech: np.ndarray, bed: np.ndarray, snr_db: float) -> np.ndarray:
 
 
 @torch.no_grad()
-def window_posteriors(model, wave: np.ndarray, dev, batch=1024) -> np.ndarray:
+def window_posteriors(model, wave: np.ndarray, dev, batch=256) -> np.ndarray:   # 1024 OOMed with other GPU apps
     """Softmax for a 1 s window every 100 ms. The log-mel is computed once over the whole stream and
     sliced, so a window's edge frames see the real neighbouring audio (as a device would)."""
     w = torch.from_numpy(wave.astype(np.float32)).to(dev)
