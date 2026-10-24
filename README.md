@@ -162,6 +162,21 @@ said is a false alarm.
       the gain may be the models learning what audiobook audio sounds like, so conversation or TV may not get
       the full benefit.
 
+17. **A GRU that listens frame by frame is much cheaper, but not yet good enough (phase 6).** The models above
+    re-read a whole second every tenth of a second. A one-directional GRU can instead carry its memory forward
+    and answer after every 10 ms frame. That is roughly 17 times less arithmetic per decision (about 2.6 million
+    multiply-adds against 44 million, counted from the parameters). Same noise and LibriSpeech training as phase 5, 3 seeds.
+    - **First attempt failed:** trained on 2-second snippets holding one word each, it caught 10% of commands at
+      10 false alarms an hour. Its memory drifted on a continuous stream because it had never heard one word
+      follow another; resetting it every second or two recovered most of the loss.
+    - **Second attempt,** trained on 6-second snippets with three words, audiobook pieces or silences in a row:
+      50% caught in quiet and 19% in noise at 10 false alarms an hour, against 88% and 61% for the windowed GRU
+      with the same training (−37.8 points, 95% interval −46.6 to −28.9, in quiet).
+    - It almost never fires on unfamiliar speech (0.5 false alarms an hour at that setting), but mainly because
+      it fires rarely at all: what holds it back is confusing similar known words.
+    - Dropping the 0.3 s smoothing, which blurs its short answers, lifts it to 55% and 28%. That's still far
+      behind. (This check was tuned on the test streams, so it is only a sensitivity check.)
+
 Limits: phase 4 rules out unknown words as the cause of the CNN's LibriSpeech gap, but not which difference in the
 recordings causes it. The "caught" numbers in 13 budget
 only the unfamiliar-speech false alarms; a device would also have the known-word ones. At 1 false alarm per hour

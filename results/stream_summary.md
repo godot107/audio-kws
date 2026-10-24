@@ -17,6 +17,7 @@
 | cnn | stream-aware | 0.692 | 0.895 | 0.963 | 264.057 | 0.324 | 0.655 | 0.898 | 429.533 |
 | cnn | noise + LibriSpeech negatives | 0.671 | 0.884 | 0.961 | 218.953 | 0.443 | 0.680 | 0.882 | 299.659 |
 | framegru | v1: one word per 2 s sequence | 0.026 | 0.098 | 0.180 | 14.985 | 0.013 | 0.039 | 0.039 | 4.065 |
+| framegru | v2: 3 items per 6 s sequence | 0.126 | 0.502 | 0.857 | 51.469 | 0.053 | 0.190 | 0.677 | 56.416 |
 
 ## Unfamiliar speech (LibriSpeech sentences without commands)
 
@@ -37,6 +38,7 @@ False alarms per hour on 7.2 h of read speech the models never trained on, and c
 | cnn | stream-aware | 112.569 | 0.544 | 68.740 | 0.288 |
 | cnn | noise + LibriSpeech negatives | 4.710 | 0.895 | 6.500 | 0.698 |
 | framegru | v1: one word per 2 s sequence | 0.000 | 0.180 | 0.039 | 0.039 |
+| framegru | v2: 3 items per 6 s sequence | 0.467 | 0.857 | 0.662 | 0.677 |
 
 ## Held-out words (same recordings, words never trained on)
 

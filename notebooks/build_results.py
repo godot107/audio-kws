@@ -255,7 +255,33 @@ cells = [
        "the recurrent models. Phase 3's *none* (half-words, noise) didn't help because it targeted the wrong mistakes; "
        "this one targets the mistakes the models actually make. Caveat: training pieces and test are both LibriSpeech, so "
        "part of the gain may be learning what audiobooks sound like."),
-    md("## 11. Where the GRU looks\n\nThe recurrent models end with an *attention* layer: a weight for each of the 101 "
+    md("## 11. A GRU that listens frame by frame\n\nPhase 6: a one-directional GRU (257k parameters) that carries its "
+       "memory forward and answers after every 10 ms frame, instead of re-reading a full second every 0.1 s. That is roughly "
+       "17 times less arithmetic per decision (about 2.6 M multiply-adds against 44 M). Same noise and LibriSpeech training "
+       "as phase 5, scored with the same detector. v1 trained on 2 s snippets with one word; v2 on 6 s snippets of 3 items "
+       "(words, LibriSpeech pieces, silences)."),
+    code("def caught(name, cond, s, budget, kind='known'):\n"
+         "    name = name + ('' if s == 42 else f'-s{s}')\n"
+         "    w = S(name)\n"
+         "    if kind == 'known':\n"
+         "        return stream.at_budget(stream.curve(w, cond), budget)['hit_rate']\n"
+         "    return stream.caught_within(w, json.loads((config.RESULTS / f'oov-{name}.json').read_text()), cond, budget)\n"
+         "systems = [('windowed GRU, phase 5', 'gru-official-neg'), ('frame GRU v1', 'framegru-official'), ('frame GRU v2', 'framegru2-official')]\n"
+         "pd.DataFrame([{'system': lab, **{f'{c}: {k} <= 10 FA/h': np.mean([caught(n, c, s, 10, k) for s in seeds])\n"
+         "                                 for c in ['quiet', 'noisy'] for k in ['known', 'unfamiliar']}} for lab, n in systems]).round(3)"),
+    code("pd.DataFrame([{'comparison': 'frame GRU v2 minus windowed GRU',\n"
+         "               **{f'{c}: {k} (points)': paired([caught('framegru2-official', c, s, 10, k) for s in seeds],\n"
+         "                                               [caught('gru-official-neg', c, s, 10, k) for s in seeds])\n"
+         "                  for c in ['quiet', 'noisy'] for k in ['known', 'unfamiliar']}}])"),
+    md("**Reading:**\n\n- v1 failed (10% caught in quiet). It had never heard one word follow another, and its memory drifted on a "
+       "continuous stream; resetting it every 1-2 s recovered most of the loss (checked on a 3-minute sample).\n"
+       "- v2 is much better but still far behind the windowed GRU: 50% against 88% of commands in quiet on the known-word "
+       "stream, 19% against 61% in noise.\n"
+       "- It hardly fires on unfamiliar speech, mainly because it fires rarely overall; confusions between known words "
+       "hold it back.\n"
+       "- Without the 0.3 s smoothing (which blurs its 0.25 s answers) it reaches 55% and 28%. That check was tuned on the "
+       "test streams, so it is only a sensitivity check, and the conclusion stands: the cheap version costs a lot of accuracy here."),
+    md("## 12. Where the GRU looks\n\nThe recurrent models end with an *attention* layer: a weight for each of the 101 "
        "time slices, saying how much it counts toward the answer. Here are four test clips from the noise-trained GRU "
        "(`python -m kws attention` draws this figure from the test cache)."),
     code("from IPython.display import Image\nImage(str(config.REPORTS / 'results_attention.png'))"),

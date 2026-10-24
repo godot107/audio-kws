@@ -94,7 +94,8 @@ bash scripts/phase6b_gpu.sh       # FrameGRU v2 (multi-word sequences) x 3 seeds
   scored with the same `detect` (`t0 = HOP_S`). v1 (`framegru-official*`, commit 5ecd6d3) trained on 2 s sequences with one
   word: its state drifted on a stream (10% caught at 10 FA/h; resetting every 1-2 s recovered ~25/28 on a 3-min sample).
   v2 (`framegru2-official*`): 6 s sequences of 3 items (clip / LibriSpeech piece / silence) with 0.2-1.5 s gaps, target =
-  the word for 0.25 s after it ends, else none.
+  the word for 0.25 s after it ends, else none. Result: 50% / 19% caught at 10 FA/h (quiet / noisy) vs 88% / 61% for the
+  windowed gru-official-neg; much cheaper, not yet competitive.
 - **Phase 5 result (2026-10-23):** LibriSpeech negatives lift commands caught with unfamiliar speech held to 10 FA/h by
   +17 to +38 points (GRU 75 -> 92% quiet); cost ~0.5 pt on clips and ~6 pts on the noisy known-word stream for the RNNs.
 - **`--limit` is a seeded random subset.** The caches are sorted by word, so a prefix would hold 3 words.

@@ -34,8 +34,10 @@
       Held-out words fire 3.4-5.6 per 100 vs 0.3-0.4 for trained non-commands (~10x), but CNN - GRU caught = +8.2 quiet
       (CI -9.4 to +25.8), -1.0 noisy (-6.6 to +4.6): CNN's LibriSpeech gap is the recording, not unknown words
 - [ ] Which recording difference? (continuous speech vs mic/room: e.g. LibriSpeech words cut out by forced alignment)
-- [ ] Phase 6 frame-by-frame GRU (`framewise.py`): v1 (2 s one-word sequences) drifts on a stream, 10% caught at
-      10 FA/h; resetting the state every 1-2 s recovers most of it (diagnosis). v2 (6 s, 3 items) running (`scripts/phase6b_gpu.sh`)
+- [x] Phase 6 frame-by-frame GRU (`framewise.py`, 2026-10-23): ~17x fewer MACs per decision. v1 (2 s one-word sequences)
+      drifted on a stream, 10% caught at 10 FA/h. v2 (6 s, 3 items, `scripts/phase6b_gpu.sh`): 50% quiet / 19% noisy vs
+      windowed GRU-neg 88% / 61% (-37.8, CI -46.6 to -28.9). No smoothing: 55% / 28% (test-tuned sensitivity check)
+- [ ] FrameGRU v3 ideas: bigger hidden size, max-pooling/CTC-style loss instead of fixed 0.25 s frame targets, longer target
 - [ ] Fine-tune AST from the AudioSet checkpoint ourselves (#64) if the GPU budget allows
 
 ## Write-up

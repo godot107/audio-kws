@@ -251,26 +251,52 @@ noise.
 A caution: the training pieces and the test are both audiobooks. Some of the gain may be the models learning
 what audiobooks sound like, and conversation or a TV in the background may not get all of it.
 
+## 9. Listening one frame at a time
+
+Every model so far re-reads a whole second of sound every tenth of a second, so each moment of audio gets
+processed ten times. A recurrent network doesn't have to work that way. Run it in one direction only, and it
+can carry its memory forward and give an answer after every 10 ms frame, doing each piece of sound once. That
+is roughly 17 times less arithmetic per decision, which matters on a battery.
+
+My first attempt failed badly: it caught 10% of commands. I had trained it on two-second snippets with one word
+each, and on a continuous stream its memory drifted somewhere it had never been, because it had never heard
+one word follow another. Wiping its memory every second or two brought most of the performance back, which
+confirmed the diagnosis. So I retrained it on six-second snippets with three items in a row (words, audiobook
+pieces, silences).
+
+That worked much better, but not well enough. At 10 false alarms an hour it caught **50%** of commands in quiet
+and 19% in noise, against 88% and 61% for the windowed GRU with the same training. It almost never fired on the
+audiobooks, but mostly because it rarely fired at all; what held it back was confusing similar commands and
+words. Making it competitive would take more work (a bigger network, a different way of scoring its answers),
+and I've left that as an open question. The cheap version is not free.
+
 ## What I'd tell someone building one
 
 1. **Diagnose before you fix.** Counting *which* words caused false alarms would have told me in ten minutes
-   that the three-hour stream-training run was aimed at the wrong problem.
+   that the three-hour stream-training run was aimed at the wrong problem. Once I knew the problem was other
+   speech, the fix aimed at it gained 17 to 38 points.
 2. **Test the way the product runs, including what it should ignore.** The ranking changed twice: the CNN pulled
    ahead on a stream of known words, then fell well behind on unfamiliar speech. The scale changed too: from three
    commands in a hundred missed to about one in four.
-3. **Train with noise, and test with different noise.** Holding back half the noise recordings is cheap, and it
+3. **Teach it what to ignore, with the kind of sound it will meet.** A "none" answer for half-words and noise did
+   nothing; a "none" answer for ordinary speech was the second-biggest gain of the project.
+4. **Train with noise, and test with different noise.** Holding back half the noise recordings is cheap, and it
    is the only way to know whether the improvement will carry over.
-4. **Repeat runs before you believe a small gap.** Three repeats turned "tied" into "the CNN is 0.4 points
+5. **Repeat runs before you believe a small gap.** Three repeats turned "tied" into "the CNN is 0.4 points
    ahead, for sure", and turned "15 points ahead in the stream" into "tied, once both are noise-trained".
-5. **A recurrent network is enough, and here it is the better choice.** Trained with noise, the GRU matched the CNN
-   on known words and beat it clearly on unfamiliar speech. The big transformer's extra point on clips costs 300
-   times the size.
+6. **Train a streaming model on streams.** A frame-by-frame model that only ever saw one word at a time came
+   apart on a continuous stream.
+7. **A recurrent network is enough.** Trained with noise and taught to ignore speech, the GRU catches 92% of
+   commands in quiet with audiobooks held to 10 false alarms an hour; the CNN gets 90%. The big transformer's
+   extra point on clips costs 300 times the size.
 
 ## Limits
 
 - **Unfamiliar speech is read aloud, not conversation.** Audiobook reading is clearer than people talking over
   each other, so real false-alarm rates could be higher still. The "caught" numbers in section 7 count only the
   unfamiliar-speech false alarms; a device would also have the known-word ones.
+- **The "ignore speech" training used audiobooks too** (other readers and books). Some of its gain may be
+  learning what audiobooks sound like.
 - **One dataset, single words on cue.** Speech Commands was recorded by volunteers saying single words into their own
   microphones. Far-field audio across a room would be harder.
 - **One false alarm per hour is a coarse number here:** each 6.8-hour condition allows only about seven.
