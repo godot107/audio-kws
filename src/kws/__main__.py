@@ -10,6 +10,7 @@ def main():
     sub.add_parser("fetch", help="download + extract Speech Commands v0.02 (2.4 GB)")
     fl = sub.add_parser("fetch-librispeech", help="LibriSpeech dev-clean + test-clean (~700 MB), for the out-of-vocabulary stream")
     fl.add_argument("--train", action="store_true", help="train-clean-100 instead (6.3 GB), for hard negatives")
+    sub.add_parser("fetch-ami", help="AMI meeting corpus test meetings (~1 GB) + word annotations, for the conversation stream")
     sub.add_parser("prepare", help="index clips, write log-mel caches for official and leaky splits")
     sub.add_parser("prepare-negatives", help="int16 cache of 1 s LibriSpeech train-clean-100 pieces (phase 5 negatives)")
     sub.add_parser("prepare-waves", help="int16 waveform cache of official-train (for --noise training, 2.7 GB)")
@@ -39,7 +40,7 @@ def main():
     st.add_argument("runs", nargs="+")
     st.add_argument("--limit-s", type=float, help="score only the first N seconds of each stream (smoke test)")
     st.add_argument("--oov", action="store_true", help="LibriSpeech sentences without commands instead of test clips")
-    st.add_argument("--kind", choices=["words", "oov", "known-ho", "unknown-ho"], help="overrides --oov")
+    st.add_argument("--kind", choices=["words", "oov", "known-ho", "unknown-ho", "meetings"], help="overrides --oov")
     sub.add_parser("stream-report", help="results/stream_summary.md from results/stream-*.json")
     at = sub.add_parser("attention", help="reports/results_attention.png: RNN attention weights over example clips")
     at.add_argument("--run", default="gru-official-noise")
@@ -50,7 +51,7 @@ def main():
     fg.add_argument("--seed", type=int, default=42)
     fg.add_argument("--limit", type=int)
     fg.add_argument("--epochs", type=int)
-    fg.add_argument("--kind", default="words", choices=["words", "oov"])
+    fg.add_argument("--kind", default="words", choices=["words", "oov", "meetings"])
     fg.add_argument("--device", default="auto", choices=["auto", "cuda"])
     r = sub.add_parser("report")
     r.add_argument("--split", default="official", choices=["official", "leaky"])
@@ -63,6 +64,10 @@ def main():
         from . import config
         from .data import fetch_librispeech
         print(fetch_librispeech(config.LIBRI_TRAIN if args.train else None))
+    elif args.cmd == "fetch-ami":
+        from .data import fetch_ami
+        for name, h in fetch_ami().items():
+            print(f'    "{name}": "{h}",')
     elif args.cmd == "prepare":
         from . import config, data, features
         df = data.index()

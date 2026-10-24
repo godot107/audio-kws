@@ -70,6 +70,43 @@ def fetch_librispeech(subsets: dict | None = None):
     return config.LIBRI / "LibriSpeech"
 
 
+def _download(url: str, dest):
+    req = urllib.request.Request(url, headers={"User-Agent": "audio-kws/0.1 (contact@willieman.com)"})
+    part = dest.with_suffix(dest.suffix + ".part")
+    with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as f:
+        while chunk := r.read(1 << 20):
+            f.write(chunk)
+    part.rename(dest)
+
+
+def _sha256(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 24):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fetch_ami() -> dict:
+    """AMI test meetings (headset mix) + word annotations into config.AMI. Checks config.AMI_SHA256 where pinned;
+    returns {file name: sha256} so new pins can be copied into config."""
+    config.AMI.mkdir(parents=True, exist_ok=True)
+    files = {f"{m}.Mix-Headset.wav": config.AMI_WAV_URL.format(m=m) for m in config.AMI_MEETINGS}
+    files[config.AMI_ANNOT_URL.rsplit("/", 1)[1]] = config.AMI_ANNOT_URL
+    hashes = {}
+    for name, url in files.items():
+        dest = config.AMI / name
+        if not dest.exists():
+            print("downloading", url, flush=True)
+            _download(url, dest)
+        hashes[name] = _sha256(dest)
+        want = config.AMI_SHA256.get(name)
+        if want and hashes[name] != want:
+            dest.rename(dest.with_suffix(dest.suffix + ".bad"))
+            raise SystemExit(f"{name}: sha256 mismatch; moved aside, re-run to download again")
+    return hashes
+
+
 def speaker(path: str) -> str:
     return path.split("/")[-1].split("_nohash_")[0]
 

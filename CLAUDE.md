@@ -19,7 +19,7 @@ Downloaded at runtime (2.4 GB) into `data/` (gitignored); never committed.
 
 ```bash
 source .venv/bin/activate        # own venv: torch/torchaudio cu130 + requirements.txt, pip install -e .
-pytest -q                        # 20 tests, ~3 s
+pytest -q                        # 21 tests, ~3 s
 python -m kws fetch              # 2.4 GB download + safe extract (tarfile filter="data")
 python -m kws prepare            # index.csv + float16 log-mel caches for official and leaky splits (~1.5 min)
 python -m kws baseline           # logistic regression, ~10 s
@@ -49,6 +49,8 @@ python -m kws train gru --negatives       # phase 5: noise + "none" from LibriSp
 python -m kws framegru train|stream --run framegru-official [--kind oov]  # phase 6: frame-by-frame causal GRU
 bash scripts/phase5_6_gpu.sh     # phases 5-6 + re-evals of the 10 "none"-class models, ~6.5 h
 bash scripts/phase6b_gpu.sh       # FrameGRU v2 (multi-word sequences) x 3 seeds + both streams, ~2.5 h
+python -m kws fetch-ami          # AMI test meetings (16 x headset mix, ~1 GB) + annotations, sha256 pinned in config
+bash scripts/phase7_gpu.sh       # phase 7: meeting stream (--kind meetings -> results/ami-<run>.json) for -noise/-neg/framegru2
 ```
 
 ## Key decisions
@@ -98,6 +100,10 @@ bash scripts/phase6b_gpu.sh       # FrameGRU v2 (multi-word sequences) x 3 seeds
   windowed gru-official-neg; much cheaper, not yet competitive.
 - **Phase 5 result (2026-10-23):** LibriSpeech negatives lift commands caught with unfamiliar speech held to 10 FA/h by
   +17 to +38 points (GRU 75 -> 92% quiet); cost ~0.5 pt on clips and ~6 pts on the noisy known-word stream for the RNNs.
+- **Meeting stream (`stream.ami_segments`, phase 7):** AMI's 16 standard ASR test meetings, headset mix, all speakers.
+  Word stretches (gaps < 0.5 s merged) minus 0.5 s around every `OOV_BAN` or truncated word, cut into 1-20 s pieces:
+  3,842 segments, 5.9 h of speech. "yeah", laughter and crosstalk stay in. Same layout and levels as the LibriSpeech
+  stream (`speech_streams`). AMI has no published checksums, so ours are pinned (trust on first download, 2026-10-23).
 - **`--limit` is a seeded random subset.** The caches are sorted by word, so a prefix would hold 3 words.
 
 ## Environment notes

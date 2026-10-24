@@ -144,6 +144,56 @@ def oov_utterances(root=None) -> list:
     return out
 
 
+AMI_MARGIN_S = 0.5      # cut this much around every banned or cut-off word (forced-alignment times are approximate)
+AMI_MERGE_S = 0.5       # words closer than this belong to one stretch of speech
+AMI_MIN_S, AMI_MAX_S = 1.0, 20.0
+
+
+def ami_segments() -> list:
+    """Stretches of AMI meeting speech (headset mix, all speakers) with no command, sound-alike or cut-off word within
+    AMI_MARGIN_S: [(wav path, start_s, end_s)], 1-20 s each. Laughter, coughs and "yeah" stay in, as in a real room."""
+    import zipfile
+    from defusedxml import ElementTree
+    out = []
+    with zipfile.ZipFile(config.AMI / config.AMI_ANNOT_URL.rsplit("/", 1)[1]) as z:
+        names = z.namelist()
+        for m in config.AMI_MEETINGS:
+            words, bad = [], []
+            for n in sorted(x for x in names if x.startswith(f"words/{m}.") and x.endswith(".words.xml")):
+                for el in ElementTree.fromstring(z.read(n)):
+                    if not el.tag.endswith("w") or el.get("punc") == "true" or el.get("starttime") is None:
+                        continue
+                    a, b = float(el.get("starttime")), float(el.get("endtime"))
+                    words.append((a, b))
+                    tok = (el.text or "").upper().split("'")[0]
+                    if tok in OOV_BAN or el.get("trunc") == "true":
+                        bad.append((a - AMI_MARGIN_S, b + AMI_MARGIN_S))
+            words.sort()
+            stretches = []
+            for a, b in words:
+                if stretches and a - stretches[-1][1] < AMI_MERGE_S:
+                    stretches[-1][1] = max(stretches[-1][1], b)
+                else:
+                    stretches.append([a, b])
+            bad.sort()
+            for a, b in stretches:
+                pieces = [(a, b)]
+                for ba, bb in bad:
+                    if bb <= a or ba >= b:
+                        continue
+                    pieces = [q for pa, pb in pieces for q in ((pa, min(pb, ba)), (max(pa, bb), pb)) if q[1] - q[0] > 0]
+                for pa, pb in pieces:
+                    while pb - pa >= AMI_MIN_S:
+                        e = min(pb, pa + AMI_MAX_S)
+                        out.append((config.AMI / f"{m}.Mix-Headset.wav", round(pa, 3), round(e, 3)))
+                        pa = e
+    return out
+
+
+def meeting_streams(seed=config.SEED):
+    return speech_streams(ami_segments(), seed)
+
+
 def speech_power(n=2000, seed=config.SEED) -> float:
     """Mean power of Speech Commands test clips (as read, with their own pauses): the level OOV speech is set to."""
     df = evaluate.test_index("official")
@@ -154,7 +204,22 @@ def speech_power(n=2000, seed=config.SEED) -> float:
 def oov_streams(seed=config.SEED):
     """Same layout as streams(), with LibriSpeech sentences instead of clips, each scaled to the clips' mean power,
     over the same held-out noise beds at the same levels."""
-    utts = oov_utterances()
+    return speech_streams(oov_utterances(), seed)
+
+
+def _read_item(item) -> np.ndarray:
+    """A path (whole file) or (path, start_s, end_s)."""
+    if isinstance(item, tuple):
+        path, a, b = item
+        x, sr = sf.read(path, dtype="float32", start=int(a * config.SR), stop=int(b * config.SR))
+    else:
+        x, sr = sf.read(item, dtype="float32")
+    assert sr == config.SR
+    return x
+
+
+def speech_streams(utts: list, seed=config.SEED):
+    """Negative-only streams from speech items (see _read_item), laid out like the LibriSpeech stream."""
     ps = speech_power()
     rng = np.random.default_rng(seed)
     parts = np.array_split(rng.permutation(len(utts)), len(data.HELDOUT_NOISES))
@@ -163,8 +228,7 @@ def oov_streams(seed=config.SEED):
         r = np.random.default_rng([seed, k, 1])
         pieces, events, t = [], [], 0
         for i in part:
-            x, sr = sf.read(utts[i], dtype="float32")
-            assert sr == config.SR
+            x = _read_item(utts[i])
             x = x * np.float32(np.sqrt(ps / (np.mean(x ** 2) + 1e-10)))
             gap = int(r.uniform(*GAP_S) * config.SR)
             pieces += [np.zeros(gap, np.float32), x]
@@ -203,6 +267,7 @@ KINDS = {  # kind -> (results prefix, stream maker)
     "oov": ("oov", lambda: oov_streams()),
     "known-ho": ("hoknown", lambda: streams(words=[w for w in config.WORDS if w not in data.HOLDOUT_WORDS])),
     "unknown-ho": ("hounknown", lambda: streams(words=list(data.HOLDOUT_WORDS))),
+    "meetings": ("ami", lambda: meeting_streams()),
 }
 
 
@@ -353,6 +418,12 @@ def report(seeds=(42, 43, 44)) -> str:
         md += ("\n## Unfamiliar speech (LibriSpeech sentences without commands)\n\n"
                "False alarms per hour on 7.2 h of read speech the models never trained on, and commands caught when the "
                "threshold must keep that under 10 an hour.\n\n" + _md_table(oov) + "\n")
+    ami = oov_table(seeds, other_prefix="ami")
+    if len(ami):
+        md += ("\n## Meetings (AMI conversation, headset mix)\n\n"
+               "False alarms per hour on 5.9 h of meeting speech (16 AMI test meetings) with every command, sound-alike "
+               "and cut-off word removed, and commands caught when the threshold must keep that under 10 an hour.\n\n"
+               + _md_table(ami) + "\n")
     ho = oov_table(seeds, base_prefix="hoknown", other_prefix="hounknown", systems=HOLDOUT_SYSTEMS)
     if len(ho):
         md += ("\n## Held-out words (same recordings, words never trained on)\n\n"

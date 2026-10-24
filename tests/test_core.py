@@ -149,3 +149,22 @@ def test_vocab_defaults_for_older_runs():
     assert train.vocab({"hp": {"n_classes": 36}})[-1] == train.NONE_NAME
     assert train.vocab({"hp": {"vocab": ["yes", "no"]}}) == ["yes", "no"]
     assert "bed" in data.HOLDOUT_WORDS and not set(data.HOLDOUT_WORDS) & set(__import__("kws.stream").stream.COMMANDS)
+
+
+def test_ami_segments_cut_banned_and_truncated_words(tmp_path, monkeypatch):
+    import zipfile
+    xml = ('<?xml version="1.0"?><nite:root xmlns:nite="http://nite.sourceforge.net/">'
+           '<w starttime="0.0" endtime="0.5">we</w><w starttime="0.5" endtime="1.0">should</w>'
+           '<w starttime="1.0" endtime="1.0" punc="true">,</w>'
+           '<w starttime="1.2" endtime="1.6">stop</w>'             # banned: cut 0.7-2.1
+           '<w starttime="2.0" endtime="4.5">eventually</w>'
+           '<w starttime="10.0" endtime="10.3" trunc="true">sto</w>'  # cut-off word: cut 9.5-10.8
+           '<w starttime="10.3" endtime="12.0">anyway</w>'
+           '<w starttime="20.0" endtime="20.5">hi</w></nite:root>')  # shorter than 1 s: dropped
+    with zipfile.ZipFile(tmp_path / "ami_public_manual_1.6.2.zip", "w") as z:
+        z.writestr("words/XX0001a.A.words.xml", xml)
+    monkeypatch.setattr(config, "AMI", tmp_path)
+    monkeypatch.setattr(config, "AMI_MEETINGS", ["XX0001a"])
+    from kws import stream
+    segs = [(a, b) for _, a, b in stream.ami_segments()]
+    assert segs == [(2.1, 4.5), (10.8, 12.0)]
