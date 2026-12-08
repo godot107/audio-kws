@@ -42,7 +42,9 @@
       drifted on a stream, 10% caught at 10 FA/h. v2 (6 s, 3 items, `scripts/phase6b_gpu.sh`): 50% quiet / 19% noisy vs
       windowed GRU-neg 88% / 61% (-37.8, CI -46.6 to -28.9). No smoothing: 55% / 28% (test-tuned sensitivity check)
 - [ ] FrameGRU v3 ideas: bigger hidden size, max-pooling/CTC-style loss instead of fixed 0.25 s frame targets, longer target
-- [ ] Fine-tune AST ourselves (#64); needs an AWS GPU (the published 98.1% used ImageNet pretraining only; AudioSet did not help)
+- [ ] Fine-tune AST ourselves (#64); ~~needs an AWS GPU~~ now local on the 5060 Ti: `python -m kws ast-ft --seed N`
+      (src/kws/ast_finetune.py, AudioSet start, 128-frame input with centre-cut position embeddings, 8 epochs, best val
+      epoch kept). Seeds 42/43/44 queued in night-queue 2026-12-08; smoke 2k clips x 1 epoch = 26% (pipeline OK). (the published 98.1% used ImageNet pretraining only; AudioSet did not help)
 
 ## Write-up
 - [x] Verify PRIOR_ART.md numbers against the papers (2026-10-23): AST 98.1% is ImageNet-only, de Andrade V2-35 = 93.9%, KWT V2-35 = 97.5% (97.7% distilled)

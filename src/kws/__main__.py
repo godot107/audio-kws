@@ -34,6 +34,11 @@ def main():
     e = sub.add_parser("eval", help="score a trained run on its test split")
     e.add_argument("run")
     e.add_argument("--no-ablations", action="store_true")
+    af = sub.add_parser("ast-ft", help="fine-tune AudioSet AST on the official split (#64); GPU")
+    af.add_argument("--seed", type=int, default=42)
+    af.add_argument("--limit", type=int, default=None)
+    af.add_argument("--epochs", type=int, default=None)
+    af.add_argument("--features-only", action="store_true", help="build the AST feature caches (CPU) and stop")
     a = sub.add_parser("ast", help="score the published AST checkpoint (official split)")
     a.add_argument("--limit", type=int)
     st = sub.add_parser("stream", help="false alarms per hour on continuous test-speaker streams")
@@ -102,6 +107,15 @@ def main():
     elif args.cmd == "eval":
         from .evaluate import neural
         neural(args.run, ablations=not args.no_ablations)
+    elif args.cmd == "ast-ft":
+        from . import ast_finetune as aft
+        if args.features_only:
+            for sp in ("val", "test", "train"):
+                aft.features(sp)
+        else:
+            if args.epochs:
+                aft.HP["epochs"] = args.epochs
+            aft.train(args.seed, args.limit)
     elif args.cmd == "ast":
         from .ast_ref import run
         run(args.limit)
