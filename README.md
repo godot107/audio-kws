@@ -22,10 +22,13 @@ speakers the models never heard. Walkthrough with charts: [`notebooks/02_results
 | LSTM (recurrent) | 0.968 (0.960–0.974) | 579k | 2.9 ms | 0.203 | 0.495 |
 | Small CNN | **0.971** (0.964–0.977) | 291k | 4.3 ms | 0.259 | **0.756** |
 | AST transformer (published, scored only) | **0.980** (0.974–0.985) | 85,395k | 342 ms | | |
+| AST fine-tuned here (3 seeds, AudioSet start, 8 epochs) | 0.971 (0.970–0.971 across seeds) | 85,395k | 342 ms | | |
 
 1. **Is an RNN enough? Yes, on clean audio.** The GRU and LSTM reach about 97%, tied with the small CNN (the
    ranges overlap). The 85-million-parameter transformer adds about one point, for 150–300 times the parameters
-   and 40–120 times the CPU time.
+   and 40–120 times the CPU time. Fine-tuning the same AST architecture ourselves (from AudioSet
+   weights, 8 epochs, 35 min on one GPU) gave 0.971 on all three seeds: no better than the small CNN. The published
+   point comes from a longer recipe, not the architecture alone.
 2. **They really use time order.** Shuffling the frames of each clip drops every trained model from about 97% to
    20–26%, below the 39% of a model that never sees order at all.
 3. **No speaker leak here.** On a random split, where the same voices are in training and test, the GRU scores
